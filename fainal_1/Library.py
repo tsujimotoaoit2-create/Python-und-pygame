@@ -1,0 +1,450 @@
+import pygame
+import random
+import math
+
+PgVector = pygame.math.Vector2
+
+class World:
+    def __init__(self, width, height, dt=1.0, gravity_acc=(0, 0)):
+        self.width = width
+        self.height = height
+        self.size = (width, height)
+        self.dt = dt
+        self.gravity_acc = PgVector(gravity_acc)
+        self.time = 0.0
+        self.entities = []
+
+    def add_entity(self, entity):
+        self.entities.append(entity)
+
+    def update(self):
+        for entity in self.entities:
+            entity.update()
+
+    def draw(self, screen):
+        for entity in self.entities:
+            entity.draw(screen)
+
+class Particle:
+    def __init__(self, pos, vel, world, radius=10.0, color=(0, 128, 0),  postmove_strategy=None):
+        self.is_alive = True
+        self.pos = pygame.math.Vector2(pos)
+        self.vel = pygame.math.Vector2(vel)
+        self.world = world
+        self.radius = radius
+        self.color = pygame.Color(color)
+        self.postmove_strategy = postmove_strategy
+        self.bounce_count = 0  
+
+    def update(self):
+        self.vel += self.world.gravity_acc * self.world.dt
+        self.pos += self.vel * self.world.dt
+        if self.postmove_strategy is not None:
+            self.postmove_strategy(self)
+        else:
+            self.update_after_move()
+
+    def update_after_move(self):
+        if self.x < 0 or self.x > self.world.width or self.y > self.world.height:
+            self.is_alive = False
+
+    def draw(self, screen):
+        pygame.draw.circle(screen, self.color, (self.x, self.y), self.radius)
+
+    @property
+    def x(self):
+        return self.pos.x
+
+    @property
+    def y(self):
+        return self.pos.y
+
+def compute_viscous_damping_force(viscous_damping, vel):
+    return -viscous_damping * vel
+
+
+def integrate_symplectic(pos, vel, force, mass, dt):
+    vel_new = vel + force / mass * dt
+    pos_new = pos + vel_new * dt
+    return pos_new, vel_new
+
+
+class CircleDrawer:
+    def __init__(self, color, width):
+        self.color = pygame.Color(color)
+        self.width = width
+
+    def __call__(self, screen, center, radius):
+        pygame.draw.circle(screen, self.color, center, radius, self.width)
+
+class PointMass:
+    def __init__(self, pos, vel, world, radius=10.0, mass=10.0,
+                viscous_damping=0.01, restitution=0.5, drawer=None):
+        self.is_alive = True
+        self.world = world
+        self.drawer = drawer or CircleDrawer("blue", 1)
+
+        self.pos = PgVector(pos)
+        self.vel = PgVector(vel)
+        self.radius = radius
+        self.mass = mass
+        self.viscous_damping = viscous_damping
+        self.restitution = restitution
+
+        self.total_force = PgVector((0, 0))
+        self.message_list = []
+
+    def update(self):
+        self.generate_force()
+        self.move()
+        self.total_force = PgVector((0, 0))
+        self.message_list.clear()
+
+    def draw(self, screen):
+        self.drawer(screen, self.pos, self.radius)
+
+    def receive_force(self, force):
+        self.total_force += PgVector(force)
+
+    def receive_message(self, msg):
+        self.message_list.append(msg)
+
+    def generate_force(self):
+        force_v = compute_viscous_damping_force(self.viscous_damping, self.vel)
+        self.receive_force(force_v)
+
+    def move(self):
+        self.pos, self.vel = \
+            integrate_symplectic(self.pos, self.vel, self.total_force, self.mass, self.world.dt)
+        
+        for msg in self.message_list:
+            if msg["type"] == "floor_hit" and self.vel.y > 0:
+                # constrain y on or above floor
+                self.pos.y = msg["y"] - self.radius
+
+def is_point_mass(actor):
+    return isinstance(actor, PointMass)
+
+def compute_impact_force_by_fixture(p, normal, point_included, dt):
+    invasion = normal.dot(p.pos - point_included)
+    if invasion + p.radius > 0 and normal.dot(p.vel) > 0:
+        e = p.restitution
+        v = normal.dot(p.vel)
+        m = p.mass
+        f = normal * (-(e + 1) * v) * m / dt
+    else:
+        f = None
+    return f
+
+class Boundary:
+    def __init__(self, normal, point_included, world, actor_list,
+                target_condition=None, drawer=None):
+        self.is_alive = True
+        self.world = world
+        self.drawer = drawer or (lambda surface: None)
+
+        self.normal = PgVector(normal).normalize()
+        self.point_included = PgVector(point_included)
+        self.actor_list = actor_list
+        if target_condition is None:
+            self.target_condition = is_point_mass
+        else:
+            self.target_condition = target_condition
+
+    def update(self):
+        self.generate_force()
+
+    def draw(self, surface):
+        self.drawer(surface)
+
+    def is_floor(self):
+        return self.normal == PgVector((0, 1))
+
+
+    def generate_force(self):
+        plist = [a for a in self.actor_list if self.target_condition(a)]
+        for p in plist:
+            f = compute_impact_force_by_fixture(p, self.normal, self.point_included, self.world.dt)
+            if f is None:
+                continue
+            p.receive_force(f)
+            if self.is_floor():
+                p.receive_message({"type": "floor_hit", "y": self.point_included.y})
+                
+class ScoreCounter:
+    def __init__(self, width, actor_list):
+        self.width = width
+        self.actor_list = actor_list
+        self.mypoint = 0
+        self.enemypoint = 0
+        self.is_alive = True  # actor_list から消えないように True にする
+        self.font = pygame.font.SysFont(None, 48)
+
+    def update(self):
+        # actor_list の中からボール（PointMass）を探す
+        for actor in self.actor_list:
+            if isinstance(actor, PointMass) and actor.is_alive:
+                # 完全に画面外へ出たか判定（半径分を考慮）
+                if actor.pos.x < -actor.radius:
+                    self.enemypoint += 1
+                    actor.is_alive = False  # 二重カウント防止＆ボール消去
+                elif actor.pos.x > self.width + actor.radius:
+                    self.mypoint += 1
+                    actor.is_alive = False  # 二重カウント防止＆ボール消去
+
+    def draw(self, screen):
+        # 画面上部中央にスコアを描画
+        score_text = f"{self.mypoint}  -  {self.enemypoint}"
+        img = self.font.render(score_text, True, pygame.Color("white"))
+        rect = img.get_rect(center=(self.width // 2, 40))
+        screen.blit(img, rect)
+
+class Planet:
+    """公転する惑星のクラス（予測計算でも共有利用）"""
+    def __init__(self, center, orbit_radius, angular_speed, mass, G=500000, softening=30.0):
+        self.center = pygame.Vector2(center)
+        self.orbit_radius = orbit_radius
+        self.angular_speed = angular_speed
+        self.angle = 0.0
+        self.mass = mass
+        self.G = G
+        self.softening = softening
+        self.pos = self.get_pos_at_angle(self.angle)
+
+    def get_pos_at_angle(self, angle):
+        return self.center + pygame.Vector2(
+            math.cos(angle) * self.orbit_radius,
+            math.sin(angle) * self.orbit_radius
+        )
+
+    def update(self, dt):
+        self.angle += self.angular_speed * dt
+        self.pos = self.get_pos_at_angle(self.angle)
+
+
+class OrbitingPlanet:
+    """公転しながらパックに万有引力を与えるアクター"""
+    def __init__(self, center, orbit_radius, angular_speed, mass, world, puck, G=500.0, softening=35.0,planet=None):
+        self.center = pygame.Vector2(center)
+        self.orbit_radius = orbit_radius
+        self.angular_speed = angular_speed
+        self.angle = 0.0
+        self.mass = mass
+        self.world = world
+        self.puck = puck
+        self.planet = planet
+        self.G = G
+        self.softening = softening
+        self.radius = 18
+        self.is_alive = True
+        self.pos = self.get_pos_at_angle(self.angle)
+
+    def get_pos_at_angle(self, angle):
+        return self.center + pygame.Vector2(
+            math.cos(angle) * self.orbit_radius,
+            math.sin(angle) * self.orbit_radius
+        )
+
+    def compute_gravity_accel(self, target_pos, planet_pos):
+        """AIの予測計算からも共通で呼び出す重力加速度関数"""
+        diff = planet_pos - pygame.Vector2(target_pos)
+        dist_sq = diff.length_squared()
+        force_mag = (self.G * self.mass) / (dist_sq + self.softening ** 2)
+        if dist_sq > 0:
+            return diff.normalize() * force_mag
+        return pygame.Vector2(0, 0)
+
+    def update(self):
+        dt = self.world.dt
+        self.angle += self.angular_speed * dt
+        self.pos = self.get_pos_at_angle(self.angle)
+
+        # パックが存在すれば重力を適用
+        if self.puck and self.puck.is_alive:
+            accel = self.compute_gravity_accel(self.puck.pos, self.pos)
+            self.puck.vel = pygame.Vector2(self.puck.vel) + accel * dt
+
+    def draw(self, screen):
+        # 公転軌道と重力圏のガイド円
+        pygame.draw.circle(screen, (40, 50, 65), self.center, self.orbit_radius, 1)
+        pygame.draw.circle(screen, (60, 55, 35), self.pos, 80, 1)
+        pygame.draw.circle(screen, pygame.Color("yellow"), self.pos, self.radius)
+
+
+class BaseMallet:
+    """四角いマレットの共通基底クラス（円形パックとの衝突判定）"""
+    def __init__(self, pos, radius1, radius2, color, world, puck):
+        self.pos = pygame.Vector2(pos)
+        self.prev_pos = pygame.Vector2(pos)
+        self.vel = pygame.Vector2(0, 0)
+        self.radius1 = radius1  # 縦の半径（高さの半分）
+        self.radius2 = radius2  # 横の半径（幅の半分）
+        self.color = color
+        self.world = world
+        self.puck = puck
+        self.is_alive = True
+
+    def get_polygon_points(self):
+        # 左上 → 右上 → 右下 → 左下 の4隅
+        return [
+            (self.pos.x - self.radius2, self.pos.y - self.radius1),
+            (self.pos.x + self.radius2, self.pos.y - self.radius1),
+            (self.pos.x + self.radius2, self.pos.y + self.radius1),
+            (self.pos.x - self.radius2, self.pos.y + self.radius1),
+        ]
+
+    def resolve_puck_collision(self):
+        if not (self.puck and self.puck.is_alive):
+            return
+
+        puck_pos = pygame.Vector2(self.puck.pos)
+        puck_vel = pygame.Vector2(self.puck.vel)
+        r = self.puck.radius
+
+        # 1. 四角形の上でパックの中心に一番近い点（最近接点）を求める
+        closest_x = max(self.pos.x - self.radius2, min(puck_pos.x, self.pos.x + self.radius2))
+        closest_y = max(self.pos.y - self.radius1, min(puck_pos.y, self.pos.y + self.radius1))
+        closest = pygame.Vector2(closest_x, closest_y)
+
+        diff = puck_pos - closest
+        dist = diff.length()
+
+        # 距離がパックの半径以上なら衝突していない
+        if dist >= r:
+            return
+
+        # 2. 法線ベクトルとめり込み量を決定
+        if dist > 0:
+            # 通常の衝突（辺や角に当たったとき）
+            normal = diff.normalize()
+            penetration = r - dist
+        else:
+            # パックの中心が四角形の中に入り込んだとき
+            dx = puck_pos.x - self.pos.x
+            dy = puck_pos.y - self.pos.y
+            overlap_x = self.radius2 - abs(dx)
+            overlap_y = self.radius1 - abs(dy)
+
+            if overlap_x < overlap_y:
+                normal = pygame.Vector2(1 if dx >= 0 else -1, 0)
+                penetration = overlap_x + r
+            else:
+                normal = pygame.Vector2(0, 1 if dy >= 0 else -1)
+                penetration = overlap_y + r
+
+        # 3. めり込み解消と相対速度による跳ね返り
+        puck_pos += normal * penetration
+        rel_vel = puck_vel - self.vel
+        vel_along_normal = rel_vel.dot(normal)
+
+        if vel_along_normal < 0:
+            restitution = 1.05
+            puck_vel += normal * (-(1 + restitution) * vel_along_normal)
+
+        self.puck.pos = puck_pos
+        self.puck.vel = puck_vel
+
+    def draw(self, screen):
+        pygame.draw.polygon(screen, pygame.Color(self.color), self.get_polygon_points())
+
+class PlayerMallet(BaseMallet):
+    """マウスで操作するプレイヤー側マレット"""
+    def update(self):
+        dt = self.world.dt
+        width, height = self.world.size
+        mx, my = pygame.mouse.get_pos()
+
+        # 目標位置を左半分のコート内に制限
+        target_x = max(self.radius2, min(width // 2 - self.radius2, mx))
+        target_y = max(self.radius1, min(height - self.radius1, my))
+        target_pos = pygame.Vector2(target_x, target_y)
+
+        start_pos = pygame.Vector2(self.prev_pos)
+        move_vec = target_pos - start_pos
+        move_dist = move_vec.length()
+
+        # 打ち返し計算用の速度を先に算出
+        self.vel = move_vec / dt if dt > 0 else pygame.Vector2(0, 0)
+
+        # 移動距離に応じて分割数を決める（例：4pxごとに1回判定）
+        step_size = 4.0
+        steps = max(1, int(move_dist / step_size) + 1)
+
+        for i in range(1, steps + 1):
+            t = i / steps
+            self.pos = start_pos.lerp(target_pos, t)  # 途中位置を線形補間
+            self.resolve_puck_collision()
+
+        self.prev_pos = pygame.Vector2(self.pos)
+
+
+class AIMallet(BaseMallet):
+    """重力を先読みして防衛ラインへ移動するAIマレット"""
+    def __init__(self, home_pos, defense_x, planet, world, puck, max_speed=8.0, lookahead_steps=60):
+        super().__init__(home_pos, radius1=35, radius2=10, color="red", world=world, puck=puck)
+        self.home_pos = pygame.Vector2(home_pos)
+        self.defense_x = defense_x
+        self.planet = planet
+        self.max_speed = max_speed
+        self.lookahead_steps = lookahead_steps
+        self.target_pos = pygame.Vector2(home_pos)
+        self.frame_counter = 0
+
+    def predict_intercept(self):
+        sim_dt = self.world.dt
+        _, height = self.world.size
+        sim_pos = pygame.Vector2(self.puck.pos)
+        sim_vel = pygame.Vector2(self.puck.vel)
+        sim_angle = self.planet.angle
+        r = self.puck.radius
+
+        for _ in range(self.lookahead_steps):
+            sim_angle += self.planet.angular_speed * sim_dt
+            sim_planet_pos = self.planet.get_pos_at_angle(sim_angle)
+
+            accel = self.planet.compute_gravity_accel(sim_pos, sim_planet_pos)
+            sim_vel += accel * sim_dt
+            sim_pos += sim_vel * sim_dt
+
+            # 上下壁の反射予測
+            if sim_pos.y < r:
+                sim_pos.y = r
+                sim_vel.y *= -1
+            elif sim_pos.y > height - r:
+                sim_pos.y = height - r
+                sim_vel.y *= -1
+
+            if sim_pos.x >= self.defense_x:
+                noise_y = random.uniform(-12, 12)
+                pred_y = max(r, min(height - r, sim_pos.y + noise_y))
+                return pygame.Vector2(self.defense_x, pred_y)
+
+        return pygame.Vector2(self.defense_x, sim_pos.y)
+
+    def update(self):
+        dt = self.world.dt
+        self.frame_counter += 1
+        puck_pos = pygame.Vector2(self.puck.pos)
+        puck_vel = pygame.Vector2(self.puck.vel)
+
+        if puck_vel.x > 0 or puck_pos.x > self.defense_x - 200:
+            if self.frame_counter % 4 == 0:
+                self.target_pos = self.predict_intercept()
+            if abs(puck_pos.x - self.pos.x) < 60 and abs(puck_pos.y - self.pos.y) < 60:
+                self.target_pos.x = puck_pos.x
+        else:
+            self.target_pos = pygame.Vector2(self.home_pos)
+
+        to_target = self.target_pos - self.pos
+        dist = to_target.length()
+        if dist > 1.0:
+            self.pos += to_target.normalize() * min(dist, self.max_speed * dt)
+
+        self.vel = (self.pos - self.prev_pos) / dt if dt > 0 else pygame.Vector2(0, 0)
+        self.prev_pos = pygame.Vector2(self.pos)
+        self.resolve_puck_collision()
+
+    def draw(self, screen):
+        super().draw(screen)
+        # AIの予測到達点（デバッグ用ドット）
+        pygame.draw.circle(screen, pygame.Color("orange"), self.target_pos, 4)

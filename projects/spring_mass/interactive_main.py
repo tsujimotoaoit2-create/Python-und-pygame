@@ -1,5 +1,6 @@
 import pygame
 import spring_mass as spm
+import random
 
 class ActorFactory:
     def __init__(self, world, actor_list):
@@ -20,6 +21,13 @@ class ActorFactory:
             color = "green"
         return PointMassClass(pos, vel, self.world, radius, mass, viscous,
                             restitution, spm.CircleDrawer(color, width=0))
+    def create_spring(self, p1, p2):
+        spring_const = 0.01
+        natural_len = 20
+        break_threshold = 5.0
+        return spm.FragileSpring(p1, p2, self.world, spring_const, natural_len,
+                                spm.LineDrawer("white", width=2), break_threshold)
+
 
     def create_collision_resolver(self):
         return spm.CollisionResolver(self.world, self.actor_list)
@@ -41,6 +49,31 @@ class AppMain:
 
         self.world = spm.World((width, height), dt=1.0, gravity_acc=(0, 0.1))
         self.actor_list = []
+        self.factory = ActorFactory(self.world, self.actor_list)
+
+        self.actor_list.append(self.factory.create_collision_resolver())
+        self.actor_list.append(self.factory.create_boundary("top"))
+        #self.actor_list.append(self.factory.create_boundary("bottom"))
+        #self.actor_list.append(self.factory.create_boundary("left"))
+        #self.actor_list.append(self.factory.create_boundary("right"))
+        self.point_mass_prev = None
+
+    def add_connected_point_mass(self, pos, button):
+        if button == 1:
+            fixed = False
+        elif button == 3:
+            fixed = True
+        else:
+            return
+        p = self.factory.create_point_mass(pos, fixed)
+        self.actor_list.append(p)
+
+        if self.point_mass_prev is not None:
+            sp = self.factory.create_spring(p, self.point_mass_prev)
+            self.actor_list.append(sp)
+        if pygame.key.get_pressed()[pygame.K_SPACE]:
+            self.point_mass_prev = p
+
 
     def update(self):
         for a in self.actor_list:
@@ -66,6 +99,10 @@ class AppMain:
                     should_quit = True
                 elif event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
                     should_quit = True
+                elif event.type == pygame.MOUSEBUTTONDOWN:
+                    self.add_connected_point_mass(event.pos, event.button)
+                elif event.type == pygame.KEYUP and event.key == pygame.K_SPACE:
+                    self.point_mass_prev = None
             if should_quit:
                 break
 

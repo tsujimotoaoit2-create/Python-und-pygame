@@ -1,8 +1,6 @@
 import pygame
 
-
 PgVector = pygame.math.Vector2
-
 
 class World:
     def __init__(self, size, dt, gravity_acc):
@@ -28,7 +26,6 @@ class LineDrawer:
     def __call__(self, screen, pos1, pos2):
         pygame.draw.line(screen, self.color, pos1, pos2, self.width)
 
-
 def compute_gravity_force(mass, gravity_acc):
     return mass * gravity_acc
 
@@ -45,7 +42,7 @@ def integrate_symplectic(pos, vel, force, mass, dt):
 
 class PointMass:
     def __init__(self, pos, vel, world, radius=10.0, mass=10.0,
-                 viscous_damping=0.01, restitution=0.95, drawer=None):
+                viscous_damping=0.01, restitution=0.95, drawer=None):
         self.is_alive = True
         self.world = world
         self.drawer = drawer or CircleDrawer("blue", 1)
@@ -83,23 +80,23 @@ class PointMass:
     def move(self):
         self.pos, self.vel = \
             integrate_symplectic(self.pos, self.vel, self.total_force, self.mass, self.world.dt)
-
+        
         for msg in self.message_list:
             if msg["type"] == "floor_hit" and self.vel.y > 0:
                 # constrain y on or above floor
                 self.pos.y = msg["y"] - self.radius
 
 
+
 class FixedPointMass(PointMass):
-    def __init__(self, pos, vel, world, radius=10.0, mass=10.0,
-                 viscous_damping=0.01, restitution=0.95, drawer=None):
+    def __init__(self, pos, vel, world, radius=10, mass=10,
+                viscous_damping=0.01, restitution=0.95, drawer=None):
         super().__init__(pos, vel, world, radius, mass,
-                         viscous_damping, restitution, drawer)
+                        viscous_damping, restitution, drawer)
         self.vel, self.mass = PgVector((0, 0)), 1e9
 
     def move(self):
         pass
-
 
 def compute_restoring_force(pos1, pos2, spring_const, natural_len):
     if pos1 == pos2:
@@ -113,7 +110,7 @@ def compute_restoring_force(pos1, pos2, spring_const, natural_len):
 
 class Spring:
     def __init__(self, point_mass1, point_mass2, world,
-                 spring_const=0.01, natural_len=0.0, drawer=None):
+                spring_const=0.01, natural_len=0.0, drawer=None):
         self.is_alive = True
         self.world = world
         self.drawer = drawer or LineDrawer("blue", 1)
@@ -139,13 +136,12 @@ class Spring:
         self.p1.receive_force(f1)
         self.p2.receive_force(-f1)
 
-
 class FragileSpring(Spring):
     def __init__(self, point_mass1, point_mass2, world,
-                 spring_const=0.01, natural_len=0.0, drawer=None,
-                 break_threshold=1e9):
+                spring_const=0.01, natural_len=0.0, drawer=None,
+                break_threshold=1e9):
         super().__init__(point_mass1, point_mass2, world, spring_const,
-                         natural_len, drawer)
+                        natural_len, drawer)
         self.break_threshold = break_threshold
 
     def generate_force(self):
@@ -156,7 +152,6 @@ class FragileSpring(Spring):
         self.p2.receive_force(-f1)
         if f1.magnitude() > self.break_threshold:
             self.is_alive = False
-
 
 def is_point_mass(actor):
     return isinstance(actor, PointMass)
@@ -209,7 +204,6 @@ class CollisionResolver:
                 p1.receive_force(f1)
                 p2.receive_force(-f1)
 
-
 def compute_impact_force_by_fixture(p, normal, point_included, dt):
     invasion = normal.dot(p.pos - point_included)
     if invasion + p.radius > 0 and normal.dot(p.vel) > 0:
@@ -224,7 +218,7 @@ def compute_impact_force_by_fixture(p, normal, point_included, dt):
 
 class Boundary:
     def __init__(self, normal, point_included, world, actor_list,
-                 target_condition=None, drawer=None):
+                target_condition=None, drawer=None):
         self.is_alive = True
         self.world = world
         self.drawer = drawer or (lambda surface: None)
@@ -243,9 +237,9 @@ class Boundary:
     def draw(self, surface):
         self.drawer(surface)
 
-
     def is_floor(self):
         return self.normal == PgVector((0, 1))
+
 
     def generate_force(self):
         plist = [a for a in self.actor_list if self.target_condition(a)]

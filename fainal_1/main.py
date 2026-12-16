@@ -1,0 +1,125 @@
+import pygame
+import Library as spm
+import random
+
+class ActorFactory:
+    def __init__(self, world, actor_list):
+        self.world = world
+        self.actor_list = actor_list
+
+    def create_puck(self, pos):
+        vel = (random.uniform(-6, 6), random.uniform(-4, 4))
+        return spm.PointMass(
+            pos, vel, self.world, radius=12, mass=10, restitution=1,
+            drawer=spm.CircleDrawer("white", width=0)
+        )
+
+    def create_boundary(self, name):
+        width, height = self.world.size
+        geometry = {
+            "top": ((0, -1), (0, 0)),
+            "bottom": ((0, 1), (0, height)),
+        }
+        normal, point_included = geometry[name]
+        return spm.Boundary(normal, point_included, self.world, self.actor_list)
+    
+class AppMain:
+    def __init__(self):
+        pygame.init()
+        self.width, self.height = 1000, 600
+        self.screen = pygame.display.set_mode((self.width, self.height))
+
+        # 元のコードと同じ dt=1.0 スケール
+        self.world = spm.World(self.width, self.height, dt=1.0, gravity_acc=(0, 0))
+        self.actor_list = []
+        self.factory = ActorFactory(self.world, self.actor_list)
+        self.puck = None
+
+        # 壁の生成
+        for side in ("top", "bottom"):
+            self.actor_list.append(self.factory.create_boundary(side))
+
+        # パック・惑星・プレイヤー・AIを生成してすべて actor_list に登録
+        self.puck = self.factory.create_puck((self.width // 2 - 150, self.height // 2))
+        
+        self.planet = spm.OrbitingPlanet(
+            center=(self.width // 2, self.height // 2),
+            orbit_radius=100,
+            angular_speed=0.03,  # dt=1.0 なので1フレームあたりのラジアン角速度
+            mass=10.0,
+            world=self.world,
+            puck=self.puck,
+            G=400.0
+        )
+        self.player = spm.PlayerMallet((120, self.height // 2), radius=24, color="cyan", world=self.world, puck=self.puck)
+        self.ai = spm.AIMallet((self.width - 120, self.height // 2), defense_x=self.width - 140, planet=self.planet, world=self.world, puck=self.puck)
+        self.planet = spm.OrbitingPlanet(
+            center=(self.width // 2, self.height // 2),
+            orbit_radius=100,
+            angular_speed=0.03,
+            mass=10.0,
+            world=self.world,
+            puck=self.puck,
+            G=400.0
+        )
+        self.score_counter = spm.ScoreCounter(self.width, self.actor_list)
+        self.actor_list.extend([self.planet, self.puck, self.player, self.ai, self.score_counter])
+        self.respawn_delay = 90
+        self.respawn_timer = 0
+    
+    def spawn_new_puck(self):
+        width, height = self.world.size
+        offset_x = random.choice([-80, 80])
+        new_puck = self.factory.create_puck((width // 2 + offset_x, height // 2))
+
+        # 惑星・プレイヤー・AIが見ているパックを新しいものに更新
+        self.puck = new_puck
+        self.planet.puck = new_puck
+        self.player.puck = new_puck
+        self.ai.puck = new_puck
+        self.actor_list.append(new_puck)
+    
+    def update(self):
+        self.world.time += self.world.dt
+        for a in self.actor_list:
+            a.update()
+        max_speed = 18.0
+        if self.puck and self.puck.is_alive:
+            vel = pygame.Vector2(self.puck.vel)
+            if vel.length() > max_speed:
+                vel.scale_to_length(max_speed)
+                self.puck.vel = vel
+        self.score_counter.update()
+        self.actor_list[:] = [a for a in self.actor_list if a.is_alive]
+        has_puck = any(isinstance(a, spm.PointMass) for a in self.actor_list)
+
+        if not has_puck:
+            self.respawn_timer += 1
+            if self.respawn_timer >= self.respawn_delay:
+                self.spawn_new_puck()  # 90フレーム経ったら再生成
+                self.respawn_timer = 0
+        else:
+            self.respawn_timer = 0
+
+    def draw(self):
+        self.screen.fill(pygame.Color("black"))
+        # センターライン
+        pygame.draw.line(self.screen, (50, 50, 50), (self.world.size[0] // 2, 0), (self.world.size[0] // 2, self.world.size[1]), 2)
+        for a in self.actor_list:
+            a.draw(self.screen)
+        pygame.display.update()
+
+    def run(self):
+        clock = pygame.time.Clock()
+        while True:
+            clock.tick(60)
+            for event in pygame.event.get():
+                if event.type == pygame.QUIT or (event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE):
+                    pygame.quit()
+                    return
+            self.update()
+            self.draw()
+
+
+if __name__ == "__main__":
+    AppMain().run()
