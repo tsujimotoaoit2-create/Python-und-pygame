@@ -26,7 +26,7 @@ class ActorFactory:
 class AppMain:
     def __init__(self):
         pygame.init()
-        self.width, self.height = 1000, 600
+        self.width, self.height = 1600, 900
         self.screen = pygame.display.set_mode((self.width, self.height))
 
         # 元のコードと同じ dt=1.0 スケール
@@ -51,7 +51,7 @@ class AppMain:
             puck=self.puck,
             G=400.0
         )
-        self.player = spm.PlayerMallet((120, self.height // 2), radius=24, color="cyan", world=self.world, puck=self.puck)
+        self.player = self.player = spm.PlayerMallet((120, self.height // 2), radius1=35, radius2=10,color="cyan", world=self.world, puck=self.puck)
         self.ai = spm.AIMallet((self.width - 120, self.height // 2), defense_x=self.width - 140, planet=self.planet, world=self.world, puck=self.puck)
         self.planet = spm.OrbitingPlanet(
             center=(self.width // 2, self.height // 2),
