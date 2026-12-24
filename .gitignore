@@ -7,3 +7,11 @@ __pycache__/
 
 # macOS
 .DS_Store
+
+# Windows
+.winvenv/
+.venv/
+venv/
+__pycache__/
+*.pyc
+.DS_Store
