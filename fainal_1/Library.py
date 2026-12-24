@@ -25,6 +25,25 @@ class World:
         for entity in self.entities:
             entity.draw(screen)
 
+def draw_dashed_line(surface, color, start, end, width=2, dash_length=12, gap_length=8):
+    """start から end まで破線を描画する"""
+    p1 = pygame.Vector2(start)
+    p2 = pygame.Vector2(end)
+    total_vec = p2 - p1
+    total_len = total_vec.length()
+    if total_len == 0:
+        return
+
+    direction = total_vec / total_len
+    step = dash_length + gap_length
+    dist = 0.0
+
+    while dist < total_len:
+        seg_start = p1 + direction * dist
+        seg_end = p1 + direction * min(dist + dash_length, total_len)
+        pygame.draw.line(surface, color, seg_start, seg_end, width)
+        dist += step
+
 class Particle:
     def __init__(self, pos, vel, world, radius=10.0, color=(0, 128, 0),  postmove_strategy=None):
         self.is_alive = True
@@ -344,52 +363,64 @@ class BaseMallet:
         self.puck.pos = puck_pos
         self.puck.vel = puck_vel
 
+    def move_and_resolve(self, next_pos, step_size=4.0):
+        """現在位置から next_pos まで step_size ごとに刻みながら衝突判定を行う"""
+        dt = self.world.dt
+        start_pos = pygame.Vector2(self.pos)
+        next_pos = pygame.Vector2(next_pos)
+        move_vec = next_pos - start_pos
+        move_dist = move_vec.length()
+
+        # 打ち返し計算用の速度を先に算出
+        self.vel = move_vec / dt if dt > 0 else pygame.Vector2(0, 0)
+
+        # 移動距離に応じて分割数を決定（静止時でも最低1回は判定）
+        steps = max(1, int(move_dist / step_size) + 1)
+        for i in range(1, steps + 1):
+            self.pos = start_pos.lerp(next_pos, i / steps)
+            self.resolve_puck_collision()
+
+        self.prev_pos = pygame.Vector2(self.pos)
+
     def draw(self, screen):
         pygame.draw.polygon(screen, pygame.Color(self.color), self.get_polygon_points())
 
 class PlayerMallet(BaseMallet):
     """マウスで操作するプレイヤー側マレット"""
     def update(self):
-        dt = self.world.dt
         width, height = self.world.size
         mx, my = pygame.mouse.get_pos()
 
-        # 目標位置を左半分のコート内に制限
-        target_x = max(self.radius2, min(width // 2 - self.radius2, mx))
-        target_y = max(self.radius1, min(height - self.radius1, my))
-        target_pos = pygame.Vector2(target_x, target_y)
-
-        start_pos = pygame.Vector2(self.prev_pos)
-        move_vec = target_pos - start_pos
-        move_dist = move_vec.length()
-
-        # 打ち返し計算用の速度を先に算出
-        self.vel = move_vec / dt if dt > 0 else pygame.Vector2(0, 0)
-
-        # 移動距離に応じて分割数を決める（例：4pxごとに1回判定）
-        step_size = 4.0
-        steps = max(1, int(move_dist / step_size) + 1)
-
-        for i in range(1, steps + 1):
-            t = i / steps
-            self.pos = start_pos.lerp(target_pos, t)  # 途中位置を線形補間
-            self.resolve_puck_collision()
-
-        self.prev_pos = pygame.Vector2(self.pos)
-
+        # 左半分のコート内に移動制限
+        next_x = max(self.radius2, min(width // 2 - self.radius2, mx))
+        next_y = max(self.radius1, min(height - self.radius1, my))
+        self.move_and_resolve((next_x, next_y))
 
 class AIMallet(BaseMallet):
     """重力を先読みして防衛ラインへ移動するAIマレット"""
-    def __init__(self, home_pos, defense_x, planet, world, puck, max_speed=8.0, lookahead_steps=60):
+    def __init__(
+        self,
+        home_pos,
+        defense_x,
+        planet,
+        world,
+        puck,
+        max_speed=9.0,
+        lookahead_steps=60,
+        min_x_margin=20,
+        max_x_margin=20,
+    ):
         super().__init__(home_pos, radius1=35, radius2=10, color="red", world=world, puck=puck)
         self.home_pos = pygame.Vector2(home_pos)
         self.defense_x = defense_x
         self.planet = planet
         self.max_speed = max_speed
         self.lookahead_steps = lookahead_steps
+        self.min_x_margin = min_x_margin
+        self.max_x_margin = max_x_margin
         self.target_pos = pygame.Vector2(home_pos)
         self.frame_counter = 0
-
+    
     def predict_intercept(self):
         sim_dt = self.world.dt
         _, height = self.world.size
@@ -420,31 +451,62 @@ class AIMallet(BaseMallet):
                 return pygame.Vector2(self.defense_x, pred_y)
 
         return pygame.Vector2(self.defense_x, sim_pos.y)
+    # predict_intercept() と draw() は元のまま
+
+    def _clamp_to_right_half(self, pos):
+        width, height = self.world.size
+        min_x = width // 2 + self.radius2 + self.min_x_margin
+        max_x = width - self.radius2 - self.max_x_margin
+        min_y = self.radius1
+        max_y = height - self.radius1
+
+        x = max(min_x, min(max_x, pos.x))
+        y = max(min_y, min(max_y, pos.y))
+        return pygame.Vector2(x, y)
 
     def update(self):
         dt = self.world.dt
         self.frame_counter += 1
         puck_pos = pygame.Vector2(self.puck.pos)
         puck_vel = pygame.Vector2(self.puck.vel)
+        width, _ = self.world.size
 
-        if puck_vel.x > 0 or puck_pos.x > self.defense_x - 200:
-            if self.frame_counter % 4 == 0:
-                self.target_pos = self.predict_intercept()
-            if abs(puck_pos.x - self.pos.x) < 60 and abs(puck_pos.y - self.pos.y) < 60:
-                self.target_pos.x = puck_pos.x
+        in_right_half = puck_pos.x >= width // 2
+        approaching = puck_vel.x > 0 and puck_pos.x > self.defense_x - 260
+
+        if in_right_half or approaching:
+            if self.frame_counter % 2 == 0:
+                pred = self.predict_intercept()
+                self.target_pos = pygame.Vector2(pred.x, pred.y)
+
+            # パックがAIよりゴール側にあるときは追い越さず手前へ下がって構える
+            if puck_pos.x > self.pos.x + self.radius2 * 0.5:
+                self.target_pos.x = puck_pos.x - (self.radius2 + self.puck.radius + 18)
+                self.target_pos.y = puck_pos.y
+            else:
+                lead_x = puck_pos.x - 12
+                self.target_pos.x = max(self.defense_x, min(width - self.max_x_margin, lead_x))
         else:
             self.target_pos = pygame.Vector2(self.home_pos)
+
+        self.target_pos = self._clamp_to_right_half(self.target_pos)
 
         to_target = self.target_pos - self.pos
         dist = to_target.length()
         if dist > 1.0:
-            self.pos += to_target.normalize() * min(dist, self.max_speed * dt)
+            next_pos = self.pos + to_target.normalize() * min(dist, self.max_speed * dt)
+        else:
+            next_pos = self.pos
 
-        self.vel = (self.pos - self.prev_pos) / dt if dt > 0 else pygame.Vector2(0, 0)
-        self.prev_pos = pygame.Vector2(self.pos)
-        self.resolve_puck_collision()
+        self.move_and_resolve(next_pos)
 
-    def draw(self, screen):
-        super().draw(screen)
-        # AIの予測到達点（デバッグ用ドット）
-        pygame.draw.circle(screen, pygame.Color("orange"), self.target_pos, 4)
+    def resolve_puck_collision(self):
+        prev_vel = pygame.Vector2(self.puck.vel)
+        super().resolve_puck_collision()
+        if self.puck and self.puck.is_alive:
+            cur_vel = pygame.Vector2(self.puck.vel)
+            # 自陣（左）方向への強い押し込みだけ抑える自爆ガード
+            if self.puck.pos.x > self.pos.x and cur_vel.x < -abs(prev_vel.x) * 0.8:
+                cur_vel.x *= 0.25
+                self.puck.vel = cur_vel
+                
