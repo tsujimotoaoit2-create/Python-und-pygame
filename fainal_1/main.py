@@ -44,8 +44,8 @@ class AppMain:
         # パック・惑星・プレイヤー・AIを生成してすべて actor_list に登録
         self.puck = self.factory.create_puck((self.width // 2 - 150, self.height // 2))
         
-        self.planet = spm.OrbitingPlanet(
-            center=(self.width // 2, self.height // 2),
+        self.planet1 = spm.OrbitingPlanet(
+            center=(self.width // 4, self.height*3 // 4),
             orbit_radius=100,
             angular_speed=0.03,  # dt=1.0 なので1フレームあたりのラジアン角速度
             mass=10.0,
@@ -53,41 +53,48 @@ class AppMain:
             puck=self.puck,
             G=400.0
         )
-        self.player = self.player = spm.PlayerMallet((120, self.height // 2), radius1=35, radius2=10,color="cyan", world=self.world, puck=self.puck)
+        self.planet2 = spm.OrbitingPlanet(
+            center=(self.width*3 // 4, self.height // 4),
+            orbit_radius=200,
+            angular_speed=-0.02,
+            mass=15.0,
+            world=self.world,
+            puck=self.puck,
+            G=400.0
+        )
+        self.player = spm.PlayerMallet((120, self.height // 2), radius1=35, radius2=10, color="cyan", world=self.world, puck=self.puck)
         USE_ML_AI = True  # False に戻せばいつでも元のルールベースAIに戻せる
+        AI_MAX_SPEED = 7.0  # 移動速度: 6.0(かんたん) / 7.0(ふつう) / 8.5(むずかしい) / 11.5(最強)
+        AI_RESPONSE = 0.25  # 反応の鋭さ(0.1〜1.0): 小さいほど切り返しに人間らしい遅れが出る
 
         # AppMain.__init__ 内（既存の self.ai 生成箇所）
         if USE_ML_AI:
             from ml_ai import MLAIMallet
             base_dir = os.path.dirname(os.path.abspath(__file__))
-            model_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "policy.pth")
+            model_path = os.path.join(base_dir, "policy_rl_best.pth")
             self.ai = MLAIMallet(
                 home_pos=(self.width - 100, self.height // 2),
                 defense_x=self.width - 100,
-                planet=self.planet,
+                planet1=self.planet1,
+                planet2=self.planet2,
                 world=self.world,
                 puck=self.puck,
                 model_path=model_path,
+                max_speed=AI_MAX_SPEED,
+                action_smoothing=AI_RESPONSE,
             )
         else:
             self.ai = spm.AIMallet(
                 home_pos=(self.width - 100, self.height // 2),
-                defense_x=width - 100,
-                planet=self.planet,
+                defense_x=self.width - 100,
+                planet1=self.planet1,
+                planet2=self.planet2,
                 world=self.world,
                 puck=self.puck,
+                max_speed=AI_MAX_SPEED,
             )
-        self.planet = spm.OrbitingPlanet(
-            center=(self.width // 2, self.height // 2),
-            orbit_radius=100,
-            angular_speed=0.03,
-            mass=10.0,
-            world=self.world,
-            puck=self.puck,
-            G=400.0
-        )
         self.score_counter = spm.ScoreCounter(self.width, self.actor_list)
-        self.actor_list.extend([self.planet, self.puck, self.player, self.ai, self.score_counter])
+        self.actor_list.extend([self.planet1, self.planet2, self.puck, self.player, self.ai, self.score_counter])
         self.respawn_delay = 90
         self.respawn_timer = 0
     
@@ -98,7 +105,8 @@ class AppMain:
 
         # 惑星・プレイヤー・AIが見ているパックを新しいものに更新
         self.puck = new_puck
-        self.planet.puck = new_puck
+        self.planet1.puck = new_puck
+        self.planet2.puck = new_puck
         self.player.puck = new_puck
         self.ai.puck = new_puck
         self.actor_list.append(new_puck)

@@ -289,6 +289,45 @@ class OrbitingPlanet:
         pygame.draw.circle(screen, (60, 55, 35), self.pos, 80, 1)
         pygame.draw.circle(screen, pygame.Color("yellow"), self.pos, self.radius)
 
+class Brackhole:
+    """ブラックホールのようにパックを吸い込むアクター"""
+    def __init__(self, pos, mass, world, puck, G=500.0, softening=35.0):
+        self.pos = pygame.Vector2(pos)
+        self.mass = mass
+        self.world = world
+        self.puck = puck
+        self.G = G
+        self.softening = softening
+        self.radius = 18
+        self.is_alive = True
+
+    def compute_gravity_accel(self, target_pos):
+        """AIの予測計算からも共通で呼び出す重力加速度関数"""
+        diff = self.pos - pygame.Vector2(target_pos)
+        dist_sq = diff.length_squared()
+        force_mag = (self.G * self.mass) / (dist_sq + self.softening ** 2)
+        if dist_sq > 0:
+            return diff.normalize() * force_mag
+        return pygame.Vector2(0, 0)
+
+    def update(self):
+        dt = self.world.dt
+
+        # パックが存在すれば重力を適用
+        if self.puck and self.puck.is_alive:
+            accel = self.compute_gravity_accel(self.puck.pos)
+            self.puck.vel = pygame.Vector2(self.puck.vel) + accel * dt
+
+    def draw(self, screen):
+        pygame.draw.circle(screen, (30, 30, 30), self.pos, 80, 1)
+        pygame.draw.circle(screen, pygame.Color("black"), self.pos, self.radius)
+
+    def warp_pack_to_another(self, target_pos):
+        """パックを別の位置にワープさせる（ブラックホールの中心に吸い込まれたとき）"""
+        if self.puck and self.puck.is_alive:
+            self.puck.pos = pygame.Vector2(target_pos)
+            self.puck.vel = pygame.Vector2(0, 0)
+
 
 class BaseMallet:
     """四角いマレットの共通基底クラス（円形パックとの衝突判定）"""
@@ -402,10 +441,11 @@ class AIMallet(BaseMallet):
         self,
         home_pos,
         defense_x,
-        planet,
+        planet1,
+        planet2,
         world,
         puck,
-        max_speed=9.0,
+        max_speed=11.5,
         lookahead_steps=60,
         min_x_margin=20,
         max_x_margin=20,
@@ -413,7 +453,8 @@ class AIMallet(BaseMallet):
         super().__init__(home_pos, radius1=35, radius2=10, color="red", world=world, puck=puck)
         self.home_pos = pygame.Vector2(home_pos)
         self.defense_x = defense_x
-        self.planet = planet
+        self.planet1 = planet1
+        self.planet2 = planet2  
         self.max_speed = max_speed
         self.lookahead_steps = lookahead_steps
         self.min_x_margin = min_x_margin
@@ -426,15 +467,18 @@ class AIMallet(BaseMallet):
         _, height = self.world.size
         sim_pos = pygame.Vector2(self.puck.pos)
         sim_vel = pygame.Vector2(self.puck.vel)
-        sim_angle = self.planet.angle
+        planets = [p for p in (self.planet1, self.planet2) if p is not None]
+        sim_angles = [p.angle for p in planets]
         r = self.puck.radius
 
         for _ in range(self.lookahead_steps):
-            sim_angle += self.planet.angular_speed * sim_dt
-            sim_planet_pos = self.planet.get_pos_at_angle(sim_angle)
+            total_accel = pygame.Vector2(0, 0)
+            for idx, pl in enumerate(planets):
+                sim_angles[idx] += pl.angular_speed * sim_dt
+                sim_planet_pos = pl.get_pos_at_angle(sim_angles[idx])
+                total_accel += pl.compute_gravity_accel(sim_pos, sim_planet_pos)
 
-            accel = self.planet.compute_gravity_accel(sim_pos, sim_planet_pos)
-            sim_vel += accel * sim_dt
+            sim_vel += total_accel * sim_dt
             sim_pos += sim_vel * sim_dt
 
             # 上下壁の反射予測

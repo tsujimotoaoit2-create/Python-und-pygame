@@ -1,5 +1,3 @@
-import copy
-import math
 import os
 import random
 
@@ -14,133 +12,151 @@ import torch.nn as nn
 from torch.utils.data import DataLoader, TensorDataset
 
 import Library as spm
-from main import AppMain
-from ml_ai import MLAIMallet, PolicyNet, RLAIController
+from ml_ai import PolicyNet
+from rl_env import AirHockeyRLEnv
 
 
-def make_teacher_ai(app):
-    """app.ai が MLAIMallet になっていてもルールベース AIMallet に差し替える"""
-    old_ai = app.ai
-    if not isinstance(old_ai, MLAIMallet):
-        return old_ai
+def query_teacher_action(env: AirHockeyRLEnv, teacher_probe: spm.AIMallet) -> np.ndarray:
+    """現在の env 状態（パック・惑星・AI位置）に対する教師AIの理想アクションを副作用なしで計算"""
+    ai = env.ai
+    puck = env.app.puck
+    w, _ = env.app.world.size
 
-    teacher = spm.AIMallet(
-        home_pos=old_ai.home_pos,
-        defense_x=old_ai.defense_x,
-        planet=app.planet,
-        world=app.world,
-        puck=app.puck,
-        max_speed=old_ai.max_speed,
-        lookahead_steps=getattr(old_ai, "lookahead_steps", 60),
-        min_x_margin=getattr(old_ai, "min_x_margin", 20),
-        max_x_margin=getattr(old_ai, "max_x_margin", 20),
-    )
-    if old_ai in app.actor_list:
-        idx = app.actor_list.index(old_ai)
-        app.actor_list[idx] = teacher
-    app.ai = teacher
-    return teacher
+    teacher_probe.pos = pygame.Vector2(ai.pos)
+    teacher_probe.puck = puck
 
+    puck_pos = pygame.Vector2(puck.pos)
+    puck_vel = pygame.Vector2(puck.vel)
 
-def randomize_episode(app, teacher_ai):
-    """特定の軌道だけ暗記しないよう、パック・惑星・AI位置を毎回ランダム化"""
-    w, h = app.world.size
-    r = getattr(app.puck, "radius", 10)
+    in_right_half = puck_pos.x >= w // 2
+    approaching = puck_vel.x > 2.0 and puck_pos.x >= w * 0.32
 
-    # 惑星の初期角度をランダム化
-    app.planet.angle = random.uniform(0.0, 2.0 * math.pi)
+    if in_right_half or approaching:
+        pred = teacher_probe.predict_intercept()
+        target_pos = pygame.Vector2(pred.x, pred.y)
 
-    # AIマレットを右半分に配置
-    min_x = w // 2 + teacher_ai.radius2 + getattr(teacher_ai, "min_x_margin", 20)
-    max_x = w - teacher_ai.radius2 - getattr(teacher_ai, "max_x_margin", 20)
-    ai_x = random.uniform(min_x, max_x)
-    ai_y = random.uniform(teacher_ai.radius1, h - teacher_ai.radius1)
-    teacher_ai.pos = pygame.Vector2(ai_x, ai_y)
-    teacher_ai.prev_pos = pygame.Vector2(ai_x, ai_y)
-    teacher_ai.vel = pygame.Vector2(0, 0)
-    teacher_ai.target_pos = pygame.Vector2(teacher_ai.home_pos)
-
-    # パックの初期状態（7割は右へ向かうショット、3割は右半分からの展開）
-    if random.random() < 0.7:
-        px = random.uniform(w * 0.15, w * 0.55)
-        py = random.uniform(r + 20, h - r - 20)
-        vx = random.uniform(4.0, 16.0)
-        vy = random.uniform(-10.0, 10.0)
+        if puck_pos.x > ai.pos.x + ai.radius2 * 0.5:
+            target_pos.x = puck_pos.x - (ai.radius2 + puck.radius + 18)
+            target_pos.y = puck_pos.y
+        else:
+            lead_x = puck_pos.x - 12
+            target_pos.x = max(
+                teacher_probe.defense_x, min(w - teacher_probe.max_x_margin, lead_x)
+            )
     else:
-        px = random.uniform(w * 0.52, w * 0.88)
-        py = random.uniform(r + 20, h - r - 20)
-        vx = random.uniform(-10.0, 8.0)
-        vy = random.uniform(-8.0, 8.0)
+        target_pos = pygame.Vector2(teacher_probe.home_pos)
 
-    vel = pygame.Vector2(vx, vy)
-    if vel.length() > 18.0:
-        vel.scale_to_length(18.0)
+    target_pos = teacher_probe._clamp_to_right_half(target_pos)
 
-    app.puck.pos = pygame.Vector2(px, py)
-    app.puck.vel = vel
+    to_target = target_pos - ai.pos
+    dist = to_target.length()
+    max_step = max(1e-6, ai.max_speed * env.app.world.dt)
+    if dist > 1.0:
+        step_vec = to_target.normalize() * min(dist, max_step)
+        act = np.array([step_vec.x / max_step, step_vec.y / max_step], dtype=np.float32)
+    else:
+        act = np.zeros(2, dtype=np.float32)
+
+    norm = float(np.linalg.norm(act))
+    if norm > 1.0:
+        act /= norm
+    return act
 
 
-def collect_teacher_data(num_samples=30000, steps_per_episode=150):
-    """AIMallet の行動ログ (obs, action) を収集する"""
-    app = AppMain()
-    teacher_ai = make_teacher_ai(app)
+def make_teacher_probe(env: AirHockeyRLEnv) -> spm.AIMallet:
+    ai = env.ai
+    return spm.AIMallet(
+        home_pos=ai.home_pos,
+        defense_x=ai.defense_x,
+        planet1=env.app.planet1,
+        planet2=env.app.planet2,
+        world=env.app.world,
+        puck=env.app.puck,
+        max_speed=ai.max_speed,
+        lookahead_steps=getattr(ai, "lookahead_steps", 60),
+        min_x_margin=getattr(ai, "min_x_margin", 20),
+        max_x_margin=getattr(ai, "max_x_margin", 20),
+    )
 
-    # ml_ai.py と全く同じ特徴量生成関数を使い回してズレを防ぐ
-    obs_helper = RLAIController(PolicyNet(), app.world, teacher_ai, app.planet)
+
+def collect_teacher_data(num_samples=60000, max_steps_per_ep=600, seed=1234):
+    """教師AI（AIMallet）のラリー＋端ボール特訓から初期データを収集"""
+    env = AirHockeyRLEnv(
+        max_steps=max_steps_per_ep, use_rule_ai=True, seed=seed, edge_shot_prob=0.35
+    )
+    teacher_probe = make_teacher_probe(env)
+    rng = random.Random(seed)
+    dummy_act = np.zeros(AirHockeyRLEnv.act_dim, dtype=np.float32)
 
     obs_list = []
     act_list = []
-    step_in_ep = 0
-    max_iters = num_samples * 5
+    ep_idx = 0
 
-    for _ in range(max_iters):
-        if len(obs_list) >= num_samples:
-            break
+    while len(obs_list) < num_samples:
+        obs = env.reset(seed=seed + ep_idx)
+        ep_idx += 1
 
-        # パックが消滅中なら再生成を待つ
-        if not (app.puck and app.puck.is_alive):
-            app.update()
-            step_in_ep = 0
-            continue
+        if rng.random() < 0.2:
+            w, h = env.app.world.size
+            ai = env.ai
+            min_x = max(w // 2 + ai.radius2 + 20, ai.defense_x - 180)
+            max_x = w - ai.radius2 - getattr(ai, "max_x_margin", 20)
+            ai_x = rng.uniform(min_x, max_x)
+            ai_y = rng.uniform(ai.radius1, h - ai.radius1)
+            ai.pos = pygame.Vector2(ai_x, ai_y)
+            ai.prev_pos = pygame.Vector2(ai_x, ai_y)
+            obs = env.get_obs()
 
-        if step_in_ep == 0 or step_in_ep >= steps_per_episode:
-            randomize_episode(app, teacher_ai)
-            step_in_ep = 0
+        done = False
+        while not done and len(obs_list) < num_samples:
+            teacher_act = query_teacher_action(env, teacher_probe)
+            obs_list.append(obs)
+            act_list.append(teacher_act)
+            obs, _, done, _ = env.step(dummy_act)
 
-        # update() 前の観測と位置を記録（推論時と同じタイミング）
-        obs = obs_helper.get_obs()
-        pos_before = pygame.Vector2(teacher_ai.pos)
-
-        app.update()
-        step_in_ep += 1
-
-        if not (app.puck and app.puck.is_alive):
-            step_in_ep = 0
-            continue
-
-        # 実際の移動量を [-1, 1]（ノルム1以内）の行動ベクトルに変換
-        max_step = max(1e-6, teacher_ai.max_speed * app.world.dt)
-        delta = pygame.Vector2(teacher_ai.pos) - pos_before
-        act = np.array([delta.x / max_step, delta.y / max_step], dtype=np.float32)
-
-        norm = float(np.linalg.norm(act))
-        if norm > 1.0:
-            act /= norm
-
-        obs_list.append(obs)
-        act_list.append(act)
-
-    pygame.quit()
+    env.close(quit_pygame=False)
     return np.asarray(obs_list, dtype=np.float32), np.asarray(act_list, dtype=np.float32)
 
 
-def train(obs_arr, act_arr, model_path, epochs=25, batch_size=256, lr=1e-3):
+def collect_dagger_data(
+    model: PolicyNet, num_samples=30000, max_steps_per_ep=600, seed=5000
+):
+    """DAgger: 現在の学習済みモデルを実際に動かし、訪れた状態で教師AIの正解行動をラベル付け"""
+    env = AirHockeyRLEnv(
+        max_steps=max_steps_per_ep, use_rule_ai=False, seed=seed, edge_shot_prob=0.35
+    )
+    teacher_probe = make_teacher_probe(env)
+    device = next(model.parameters()).device
+    model.eval()
+
+    obs_list = []
+    act_list = []
+    ep_idx = 0
+
+    with torch.no_grad():
+        while len(obs_list) < num_samples:
+            obs = env.reset(seed=seed + ep_idx)
+            ep_idx += 1
+            done = False
+            while not done and len(obs_list) < num_samples:
+                teacher_act = query_teacher_action(env, teacher_probe)
+                obs_list.append(obs)
+                act_list.append(teacher_act)
+
+                obs_t = torch.from_numpy(obs).unsqueeze(0).to(device)
+                student_act = model(obs_t).squeeze(0).cpu().numpy()
+                obs, _, done, _ = env.step(student_act)
+
+    env.close(quit_pygame=False)
+    return np.asarray(obs_list, dtype=np.float32), np.asarray(act_list, dtype=np.float32)
+
+
+def train(obs_arr, act_arr, model_path, epochs=35, batch_size=512, lr=1e-3, init_model=None):
     if len(obs_arr) < 100:
         raise RuntimeError(f"収集データが少なすぎます: {len(obs_arr)} 件")
 
-    device = torch.device("cpu")
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-    # 学習用9割 / 検証用1割に分割
     total = len(obs_arr)
     perm = np.random.permutation(total)
     obs_arr = obs_arr[perm]
@@ -158,12 +174,15 @@ def train(obs_arr, act_arr, model_path, epochs=25, batch_size=256, lr=1e-3):
         shuffle=True,
     )
 
-    model = PolicyNet().to(device)
+    model = init_model.to(device) if init_model is not None else PolicyNet(obs_dim=obs_arr.shape[1]).to(device)
     criterion = nn.MSELoss()
     optimizer = torch.optim.Adam(model.parameters(), lr=lr)
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+        optimizer, T_max=epochs, eta_min=1e-5
+    )
 
     best_val_loss = float("inf")
-    best_state = copy.deepcopy(model.state_dict())
+    best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
 
     for epoch in range(1, epochs + 1):
         model.train()
@@ -177,6 +196,7 @@ def train(obs_arr, act_arr, model_path, epochs=25, batch_size=256, lr=1e-3):
             optimizer.step()
             running_loss += loss.item() * len(bx)
 
+        scheduler.step()
         train_loss = running_loss / len(train_obs)
 
         model.eval()
@@ -185,25 +205,49 @@ def train(obs_arr, act_arr, model_path, epochs=25, batch_size=256, lr=1e-3):
 
         if val_loss < best_val_loss:
             best_val_loss = val_loss
-            best_state = copy.deepcopy(model.state_dict())
+            best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
 
         if epoch == 1 or epoch % 5 == 0 or epoch == epochs:
             print(f"Epoch {epoch:2d}/{epochs} | train MSE: {train_loss:.5f} | val MSE: {val_loss:.5f}")
 
+    model.load_state_dict(best_state)
     torch.save(best_state, model_path)
-    print(f"学習完了: {model_path} (best val MSE: {best_val_loss:.5f})")
+    print(f"保存完了: {model_path} (best val MSE: {best_val_loss:.5f})")
+    return model
 
 
 def main():
     script_dir = os.path.dirname(os.path.abspath(__file__))
     model_path = os.path.join(script_dir, "policy.pth")
 
-    print("1/2 先生AI（AIMallet）のデータを収集中...")
-    obs_arr, act_arr = collect_teacher_data(num_samples=30000, steps_per_episode=150)
-    print(f"収集完了: {len(obs_arr)} サンプル")
+    print("=== Round 0: 先生AIの初期データ収集 ===")
+    obs_arr, act_arr = collect_teacher_data(num_samples=60000, max_steps_per_ep=600, seed=1234)
+    print(
+        f"収集完了: {len(obs_arr)} サンプル | "
+        f"act mean={np.round(act_arr.mean(axis=0), 3)} std={np.round(act_arr.std(axis=0), 3)}"
+    )
+    model = train(obs_arr, act_arr, model_path=model_path, epochs=25, batch_size=512, lr=1e-3)
 
-    print("2/2 PolicyNet を学習中...")
-    train(obs_arr, act_arr, model_path=model_path, epochs=25, batch_size=256, lr=1e-3)
+    for dagger_round in (1, 2):
+        print(f"\n=== DAgger Round {dagger_round}: 生徒AIの訪問状態に教師ラベル付け ===")
+        d_obs, d_act = collect_dagger_data(
+            model, num_samples=30000, max_steps_per_ep=600, seed=5000 + dagger_round * 1000
+        )
+        obs_arr = np.concatenate([obs_arr, d_obs], axis=0)
+        act_arr = np.concatenate([act_arr, d_act], axis=0)
+        print(f"累積データ数: {len(obs_arr)} サンプル")
+        epochs = 25 if dagger_round == 1 else 35
+        model = train(
+            obs_arr,
+            act_arr,
+            model_path=model_path,
+            epochs=epochs,
+            batch_size=512,
+            lr=5e-4,
+            init_model=model,
+        )
+
+    pygame.quit()
 
 
 if __name__ == "__main__":
