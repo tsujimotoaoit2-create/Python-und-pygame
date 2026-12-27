@@ -141,9 +141,6 @@ class PointMass:
                 # constrain y on or above floor
                 self.pos.y = msg["y"] - self.radius
 
-def is_point_mass(actor):
-    return isinstance(actor, PointMass)
-
 def compute_impact_force_by_fixture(p, normal, point_included, dt):
     invasion = normal.dot(p.pos - point_included)
     if invasion + p.radius > 0 and normal.dot(p.vel) > 0:
@@ -179,9 +176,8 @@ class Boundary:
     def is_floor(self):
         return self.normal == PgVector((0, 1))
 
-
     def generate_force(self):
-        plist = [a for a in self.actor_list if self.target_condition(a)]
+        plist = [a for a in self.actor_list if self.target_condition(a, PointMass)]
         for p in plist:
             f = compute_impact_force_by_fixture(p, self.normal, self.point_included, self.world.dt)
             if f is None:
@@ -243,7 +239,7 @@ class Planet:
 
 class OrbitingPlanet:
     """公転しながらパックに万有引力を与えるアクター"""
-    def __init__(self, center, orbit_radius, angular_speed, mass, world, puck, G=500.0, softening=35.0,planet=None):
+    def __init__(self, center, orbit_radius, angular_speed, mass, world, puck, G=500.0, radius=30, restitution=0.9, softening=35.0,planet=None):
         self.center = pygame.Vector2(center)
         self.orbit_radius = orbit_radius
         self.angular_speed = angular_speed
@@ -254,7 +250,8 @@ class OrbitingPlanet:
         self.planet = planet
         self.G = G
         self.softening = softening
-        self.radius = 18
+        self.restitution = restitution
+        self.radius = radius
         self.is_alive = True
         self.pos = self.get_pos_at_angle(self.angle)
 
@@ -553,4 +550,64 @@ class AIMallet(BaseMallet):
             if self.puck.pos.x > self.pos.x and cur_vel.x < -abs(prev_vel.x) * 0.8:
                 cur_vel.x *= 0.25
                 self.puck.vel = cur_vel
-                
+
+def compute_impact_force_between_points_and_planet(p, planet, dt):
+    """惑星とパックの衝突時の力を計算する（惑星は固定されている前提）"""
+    diff = p.pos - planet.pos
+    dist = diff.length()
+    if dist < p.radius + planet.radius and diff.dot(p.vel) < 0:
+        normal = diff.normalize()
+        e = planet.restitution
+        v = normal.dot(p.vel)
+        m = planet.mass
+        f = normal * (-(e + 1) * v) * m / dt
+        return f
+    return None
+
+def is_point_mass(actor, cls):
+    return isinstance(actor, cls)
+class CollisionResolver:
+    def __init__(self, world, actor_list, target_condition=None):
+        self.world = world
+        self.actor_list = actor_list
+        self.is_alive = True
+
+        if target_condition is None:
+            self.target_condition = is_point_mass
+        else:
+            self.target_condition = target_condition
+
+    def update(self):
+        self.resolve_collisions()
+
+    def resolve_collisions(self):
+        plist1 = [
+            a for a in self.actor_list
+            if self.target_condition(a, PointMass)
+        ]
+        plist2 = [
+            a for a in self.actor_list
+            if self.target_condition(a, OrbitingPlanet)
+        ]
+
+        for i in range(len(plist1)):
+            for j in range(len(plist2)):
+                p1 = plist1[i]
+                p2 = plist2[j]
+
+                if p1.is_alive and p2.is_alive:
+                    # 簡単な衝突判定（例：円同士の衝突）
+                    dist = (p1.pos - p2.pos).length()
+
+                    if dist < p1.radius + p2.radius:
+                        f1 = compute_impact_force_between_points_and_planet(
+                            p1, p2, self.world.dt
+                        )
+                        print(f"HIT! dist={dist:.1f}, r_sum={p1.radius + p2.radius:.1f}, f1={f1}")
+
+                        if f1 is not None:
+                            p1.receive_force(f1)
+        return print(len(plist1), len(plist2))
+    
+    def draw(self, screen):
+        pass  # 衝突解決器自体は描画しない

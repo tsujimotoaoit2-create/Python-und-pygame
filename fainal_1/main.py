@@ -51,7 +51,9 @@ class AppMain:
             mass=10.0,
             world=self.world,
             puck=self.puck,
-            G=400.0
+            G=400.0,
+            radius=30,
+            restitution=1.2,
         )
         self.planet2 = spm.OrbitingPlanet(
             center=(self.width*3 // 4, self.height // 4),
@@ -60,7 +62,9 @@ class AppMain:
             mass=15.0,
             world=self.world,
             puck=self.puck,
-            G=400.0
+            G=400.0,
+            radius=40,
+            restitution=1.2,
         )
         self.player = spm.PlayerMallet((120, self.height // 2), radius1=35, radius2=10, color="cyan", world=self.world, puck=self.puck)
         USE_ML_AI = True  # False に戻せばいつでも元のルールベースAIに戻せる
@@ -95,6 +99,7 @@ class AppMain:
             )
         self.score_counter = spm.ScoreCounter(self.width, self.actor_list)
         self.actor_list.extend([self.planet1, self.planet2, self.puck, self.player, self.ai, self.score_counter])
+        self.resolver = spm.CollisionResolver(self.world, self.actor_list, target_condition=isinstance)
         self.respawn_delay = 90
         self.respawn_timer = 0
     
@@ -109,6 +114,7 @@ class AppMain:
         self.planet2.puck = new_puck
         self.player.puck = new_puck
         self.ai.puck = new_puck
+        self.actor_list.append(self.resolver)  # CollisionResolver にも新しいパックを認識させる
         self.actor_list.append(new_puck)
     
     def update(self):
@@ -124,6 +130,7 @@ class AppMain:
         self.score_counter.update()
         self.actor_list[:] = [a for a in self.actor_list if a.is_alive]
         has_puck = any(isinstance(a, spm.PointMass) for a in self.actor_list)
+
 
         if not has_puck:
             self.respawn_timer += 1
