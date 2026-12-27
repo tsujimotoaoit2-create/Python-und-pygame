@@ -15,11 +15,15 @@ class ActorFactory:
             drawer=spm.CircleDrawer("white", width=0)
         )
 
-    def create_boundary(self, name):
+    def create_boundary(self, name, goalwidth=200):
         width, height = self.world.size
         geometry = {
             "top": ((0, -1), (0, 0)),
             "bottom": ((0, 1), (0, height)),
+            "left_top":((-1, 0), (0, (height - goalwidth)//2)),
+            "left_bottom":((-1, 0), (0, (height + goalwidth)//2)),
+            "right_top":((1, 0), (width, (height - goalwidth)//2)),
+            "right_bottom":((1, 0), (width, (height + goalwidth)//2))
         }
         normal, point_included = geometry[name]
         return spm.Boundary(normal, point_included, self.world, self.actor_list)
@@ -35,10 +39,11 @@ class AppMain:
         self.actor_list = []
         self.factory = ActorFactory(self.world, self.actor_list)
         self.puck = None
+        self.goalwidth = 200
 
         # 壁の生成
-        for side in ("top", "bottom"):
-            self.actor_list.append(self.factory.create_boundary(side))
+        for side in ("top", "bottom", "left_top", "left_bottom", "right_top", "right_bottom"):
+            self.actor_list.append(self.factory.create_boundary(side, goalwidth=self.goalwidth))
 
 
         # パック・惑星・プレイヤー・AIを生成してすべて actor_list に登録
@@ -97,6 +102,9 @@ class AppMain:
         self.actor_list.extend([self.planet1, self.planet2, self.puck, self.player, self.ai, self.score_counter])
         self.respawn_delay = 90
         self.respawn_timer = 0
+
+        self.collision_resolver = spm.CollisionResolver(
+        self.world, self.actor_list, target_condition=isinstance)
     
     def spawn_new_puck(self):
         width, height = self.world.size
@@ -132,6 +140,8 @@ class AppMain:
                 self.respawn_timer = 0
         else:
             self.respawn_timer = 0
+
+        self.collision_resolver.update()
 
     def draw(self):
         self.screen.fill(pygame.Color("black"))

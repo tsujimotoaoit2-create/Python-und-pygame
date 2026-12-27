@@ -141,8 +141,8 @@ class PointMass:
                 # constrain y on or above floor
                 self.pos.y = msg["y"] - self.radius
 
-def is_point_mass(actor):
-    return isinstance(actor, PointMass)
+def is_point_mass(actor, target):
+    return isinstance(actor, target)
 
 def compute_impact_force_by_fixture(p, normal, point_included, dt):
     invasion = normal.dot(p.pos - point_included)
@@ -181,7 +181,7 @@ class Boundary:
 
 
     def generate_force(self):
-        plist = [a for a in self.actor_list if self.target_condition(a)]
+        plist = [a for a in self.actor_list if self.target_condition(a, PointMass)]
         for p in plist:
             f = compute_impact_force_by_fixture(p, self.normal, self.point_included, self.world.dt)
             if f is None:
@@ -189,7 +189,52 @@ class Boundary:
             p.receive_force(f)
             if self.is_floor():
                 p.receive_message({"type": "floor_hit", "y": self.point_included.y})
-                
+
+class CollisionResolver:
+    def __init__(self, world, actor_list, target_condition=None):
+        self.world = world
+        self.actor_list = actor_list
+        if target_condition is None:
+            self.target_condition = is_point_mass
+        else:
+            self.target_condition = target_condition
+
+    def update(self):
+        self.resolve_collisions()
+
+    def resolve_collisions(self):
+        plist1 = [a for a in self.actor_list if self.target_condition(a, PointMass)]
+        plist2 = [a for a in self.actor_list if self.target_condition(a, OrbitingPlanet)]
+        for i in range(len(plist1)):
+            for j in range(len(plist2)):
+                p1 = plist1[i]
+                p2 = plist2[j]
+                if p1.is_alive and p2.is_alive:
+                    # 簡単な衝突判定（例：円同士の衝突）
+                    dist = (p1.pos - p2.pos).length()
+                    if dist < p1.radius + p2.radius:
+                        f1 = compute_impact_force_between_points_and_planet(p1, p2, self.world.dt)
+                        if f1 is not None:
+                            p1.receive_force(f1)
+
+def compute_impact_force_between_points_and_planet(p, planet, dt):
+    diff = planet.pos - p.pos
+    dist_sq = diff.length_squared()
+    if dist_sq == 0:
+        return None
+
+    # パックの速度を法線方向に分解
+    normal = diff.normalize()
+    v_rel = p.vel.dot(normal)
+
+    # パックが惑星に向かっている場合のみ衝突力を計算
+    if v_rel > 0:
+        e = p.restitution
+        m = p.mass
+        f_mag = -(e + 1) * v_rel * m / dt
+        return normal * f_mag
+    else:
+        return None
 class ScoreCounter:
     def __init__(self, width, actor_list):
         self.width = width
