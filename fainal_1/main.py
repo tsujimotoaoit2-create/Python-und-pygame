@@ -53,7 +53,8 @@ class AppMain:
             puck=self.puck,
             G=400.0,
             radius=30,
-            restitution=1.2,
+            restitution=0.5,
+            r_min= 2.0
         )
         self.planet2 = spm.OrbitingPlanet(
             center=(self.width*3 // 4, self.height // 4),
@@ -64,7 +65,22 @@ class AppMain:
             puck=self.puck,
             G=400.0,
             radius=40,
-            restitution=1.2,
+            restitution=0.5,
+            r_min= 2.0
+        )
+        self.Blackhole1 = spm.Blackhole(
+            pos=(self.width // 4, self.height // 4),
+            mass=100.0,
+            world=self.world,
+            puck=self.puck,
+            G=800.0,
+        )
+        self.Blackhole2 = spm.Blackhole(
+            pos=(self.width*3 // 4, self.height*3 // 4),
+            mass=150.0,
+            world=self.world,
+            puck=self.puck,
+            G=800.0,
         )
         self.player = spm.PlayerMallet((120, self.height // 2), radius1=35, radius2=10, color="cyan", world=self.world, puck=self.puck)
         USE_ML_AI = True  # False に戻せばいつでも元のルールベースAIに戻せる
@@ -114,6 +130,8 @@ class AppMain:
         self.planet2.puck = new_puck
         self.player.puck = new_puck
         self.ai.puck = new_puck
+        self.actor_list.append(self.Blackhole1)  # ブラックホールも再生成する場合はここに追加  
+        self.actor_list.append(self.Blackhole2)  # ブラックホールも再生成する場合はここに追加  
         self.actor_list.append(self.resolver)  # CollisionResolver にも新しいパックを認識させる
         self.actor_list.append(new_puck)
     
@@ -131,7 +149,7 @@ class AppMain:
         self.actor_list[:] = [a for a in self.actor_list if a.is_alive]
         has_puck = any(isinstance(a, spm.PointMass) for a in self.actor_list)
 
-
+        
         if not has_puck:
             self.respawn_timer += 1
             if self.respawn_timer >= self.respawn_delay:

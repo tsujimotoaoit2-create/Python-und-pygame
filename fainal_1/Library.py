@@ -239,7 +239,7 @@ class Planet:
 
 class OrbitingPlanet:
     """公転しながらパックに万有引力を与えるアクター"""
-    def __init__(self, center, orbit_radius, angular_speed, mass, world, puck, G=500.0, radius=30, restitution=0.9, softening=35.0,planet=None):
+    def __init__(self, center, orbit_radius, angular_speed, mass, world, puck, G=500.0, radius=30, restitution=0.9, softening=35.0,planet=None, r_min= 2.0):
         self.center = pygame.Vector2(center)
         self.orbit_radius = orbit_radius
         self.angular_speed = angular_speed
@@ -252,6 +252,7 @@ class OrbitingPlanet:
         self.softening = softening
         self.restitution = restitution
         self.radius = radius
+        self.radius_min = r_min
         self.is_alive = True
         self.pos = self.get_pos_at_angle(self.angle)
 
@@ -265,10 +266,14 @@ class OrbitingPlanet:
         """AIの予測計算からも共通で呼び出す重力加速度関数"""
         diff = planet_pos - pygame.Vector2(target_pos)
         dist_sq = diff.length_squared()
-        force_mag = (self.G * self.mass) / (dist_sq + self.softening ** 2)
-        if dist_sq > 0:
-            return diff.normalize() * force_mag
-        return pygame.Vector2(0, 0)
+        if dist_sq == 0:
+            return pygame.Vector2(0, 0)
+        
+        r_min_sq = self.radius_min ** 2
+        effective_dist_sq = max(dist_sq, r_min_sq)
+        accel_mag = (self.G * self.mass) / (effective_dist_sq + self.softening ** 2)
+        return diff.normalize() * accel_mag
+        
 
     def update(self):
         dt = self.world.dt
@@ -286,7 +291,7 @@ class OrbitingPlanet:
         pygame.draw.circle(screen, (60, 55, 35), self.pos, 80, 1)
         pygame.draw.circle(screen, pygame.Color("yellow"), self.pos, self.radius)
 
-class Brackhole:
+class Blackhole:
     """ブラックホールのようにパックを吸い込むアクター"""
     def __init__(self, pos, mass, world, puck, G=500.0, softening=35.0):
         self.pos = pygame.Vector2(pos)
@@ -598,7 +603,7 @@ class CollisionResolver:
                 if p1.is_alive and p2.is_alive:
                     # 簡単な衝突判定（例：円同士の衝突）
                     dist = (p1.pos - p2.pos).length()
-
+                    diff = p1.pos - p2.pos
                     if dist < p1.radius + p2.radius:
                         f1 = compute_impact_force_between_points_and_planet(
                             p1, p2, self.world.dt
@@ -607,6 +612,12 @@ class CollisionResolver:
 
                         if f1 is not None:
                             p1.receive_force(f1)
+
+                        if dist > 0:
+                            normal = diff / dist
+                        else:
+                    # 完全に同じ座標になった場合のゼロ除算対策
+                            normal = pygame.Vector2(1, 0)
         return print(len(plist1), len(plist2))
     
     def draw(self, screen):
