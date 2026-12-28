@@ -70,17 +70,17 @@ class AppMain:
         )
         self.Blackhole1 = spm.Blackhole(
             pos=(self.width // 4, self.height // 4),
-            mass=100.0,
+            mass=10.0,
             world=self.world,
             puck=self.puck,
-            G=800.0,
+            G=400.0,
         )
         self.Blackhole2 = spm.Blackhole(
             pos=(self.width*3 // 4, self.height*3 // 4),
-            mass=150.0,
+            mass=15.0,
             world=self.world,
             puck=self.puck,
-            G=800.0,
+            G=400.0,
         )
         self.player = spm.PlayerMallet((120, self.height // 2), radius1=35, radius2=10, color="cyan", world=self.world, puck=self.puck)
         USE_ML_AI = True  # False に戻せばいつでも元のルールベースAIに戻せる
@@ -102,6 +102,7 @@ class AppMain:
                 model_path=model_path,
                 max_speed=AI_MAX_SPEED,
                 action_smoothing=AI_RESPONSE,
+                blackholes=[self.Blackhole1, self.Blackhole2],
             )
         else:
             self.ai = spm.AIMallet(
@@ -112,9 +113,17 @@ class AppMain:
                 world=self.world,
                 puck=self.puck,
                 max_speed=AI_MAX_SPEED,
+                blackholes=[self.Blackhole1, self.Blackhole2],
             )
         self.score_counter = spm.ScoreCounter(self.width, self.actor_list)
-        self.actor_list.extend([self.planet1, self.planet2, self.puck, self.player, self.ai, self.score_counter])
+        self.blackholes = [self.Blackhole1, self.Blackhole2]
+        self.warp_cooldown = 0
+        self.warp_cooldown_frames = 30
+        self.actor_list.extend([
+            self.planet1, self.planet2,
+            self.Blackhole1, self.Blackhole2,
+            self.puck, self.player, self.ai, self.score_counter,
+        ])
         self.resolver = spm.CollisionResolver(self.world, self.actor_list, target_condition=isinstance)
         self.respawn_delay = 90
         self.respawn_timer = 0
@@ -124,21 +133,55 @@ class AppMain:
         offset_x = random.choice([-80, 80])
         new_puck = self.factory.create_puck((width // 2 + offset_x, height // 2))
 
-        # 惑星・プレイヤー・AIが見ているパックを新しいものに更新
+        # 惑星・ブラックホール・プレイヤー・AIが見ているパックを新しいものに更新
         self.puck = new_puck
         self.planet1.puck = new_puck
         self.planet2.puck = new_puck
+        self.Blackhole1.puck = new_puck
+        self.Blackhole2.puck = new_puck
         self.player.puck = new_puck
         self.ai.puck = new_puck
-        self.actor_list.append(self.Blackhole1)  # ブラックホールも再生成する場合はここに追加  
-        self.actor_list.append(self.Blackhole2)  # ブラックホールも再生成する場合はここに追加  
-        self.actor_list.append(self.resolver)  # CollisionResolver にも新しいパックを認識させる
+        self.warp_cooldown = 0
+        if self.resolver not in self.actor_list:
+            self.actor_list.append(self.resolver)  # CollisionResolver にも新しいパックを認識させる
         self.actor_list.append(new_puck)
+
+    def handle_blackhole_warp(self):
+        if not (self.puck and self.puck.is_alive):
+            return
+        if self.warp_cooldown > 0:
+            self.warp_cooldown -= 1
+            return
+
+        pairs = (
+            (self.Blackhole1, self.Blackhole2),
+            (self.Blackhole2, self.Blackhole1),
+        )
+        for src_bh, dst_bh in pairs:
+            dist = (self.puck.pos - src_bh.pos).length()
+            if dist <= src_bh.radius + self.puck.radius:
+                prev_vel = pygame.Vector2(self.puck.vel)
+                if prev_vel.length() > 0:
+                    eject_dir = prev_vel.normalize()
+                    eject_speed = max(prev_vel.length(), 10.0)
+                else:
+                    eject_dir = pygame.Vector2(1, 0).rotate(random.uniform(0, 360))
+                    eject_speed = 10.0
+
+                exit_offset = eject_dir * (dst_bh.radius + self.puck.radius + 6)
+                src_bh.warp_pack_to_another(dst_bh.pos + exit_offset)
+                self.puck.vel = eject_dir * eject_speed
+                self.warp_cooldown = self.warp_cooldown_frames
+                break
     
     def update(self):
         self.world.time += self.world.dt
         for a in self.actor_list:
+            # ワープ直後のクールダウン中はブラックホールの引力を一時停止して脱出できるようにする
+            if self.warp_cooldown > 0 and isinstance(a, spm.Blackhole):
+                continue
             a.update()
+        self.handle_blackhole_warp()
         max_speed = 18.0
         if self.puck and self.puck.is_alive:
             vel = pygame.Vector2(self.puck.vel)
@@ -169,6 +212,9 @@ class AppMain:
         spm.draw_dashed_line(self.screen, pygame.Color("red"), bottom_start, bottom_end, 20)
         for a in self.actor_list:
             a.draw(self.screen)
+        # ブラックホールは黒背景上で見えにくいため、輪郭のリングを描画する
+        for bh in self.blackholes:
+            pygame.draw.circle(self.screen, (140, 80, 220), bh.pos, bh.radius, 2)
         pygame.display.update()
 
     def run(self):

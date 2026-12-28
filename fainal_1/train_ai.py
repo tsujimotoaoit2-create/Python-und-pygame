@@ -32,7 +32,7 @@ def query_teacher_action(env: AirHockeyRLEnv, teacher_probe: spm.AIMallet) -> np
     approaching = puck_vel.x > 2.0 and puck_pos.x >= w * 0.32
 
     if in_right_half or approaching:
-        pred = teacher_probe.predict_intercept()
+        pred = teacher_probe.predict_intercept(add_noise=False)
         target_pos = pygame.Vector2(pred.x, pred.y)
 
         if puck_pos.x > ai.pos.x + ai.radius2 * 0.5:
@@ -76,6 +76,7 @@ def make_teacher_probe(env: AirHockeyRLEnv) -> spm.AIMallet:
         lookahead_steps=getattr(ai, "lookahead_steps", 60),
         min_x_margin=getattr(ai, "min_x_margin", 20),
         max_x_margin=getattr(ai, "max_x_margin", 20),
+        blackholes=getattr(env.app, "blackholes", None),
     )
 
 

@@ -91,9 +91,9 @@ class ControlledAIMallet(spm.AIMallet):
 
 
 class AirHockeyRLEnv:
-    """Air Hockey 強化学習・評価用ヘッドレス環境（2惑星・obs_dim=20）"""
+    """Air Hockey 強化学習・評価用ヘッドレス環境（2惑星+2ブラックホール・obs_dim=28）"""
 
-    obs_dim = 20
+    obs_dim = 28
     act_dim = 2
 
     def __init__(self, max_steps=600, use_rule_ai=False, seed=None, edge_shot_prob=0.0):
@@ -112,6 +112,7 @@ class AirHockeyRLEnv:
             planet1=self.app.planet1,
             planet2=self.app.planet2,
             max_speed=self.ai.max_speed,
+            blackholes=getattr(self.app, "blackholes", None),
         )
 
         self.steps = 0
@@ -149,6 +150,7 @@ class AirHockeyRLEnv:
             lookahead_steps=getattr(old_ai, "lookahead_steps", 60),
             min_x_margin=getattr(old_ai, "min_x_margin", 20),
             max_x_margin=getattr(old_ai, "max_x_margin", 20),
+            blackholes=getattr(self.app, "blackholes", None),
         )
         if old_ai in self.app.actor_list:
             idx = self.app.actor_list.index(old_ai)
@@ -166,6 +168,8 @@ class AirHockeyRLEnv:
         self.app.puck = puck
         self.app.planet1.puck = puck
         self.app.planet2.puck = puck
+        for bh in getattr(self.app, "blackholes", ()):
+            bh.puck = puck
         self.app.player.puck = puck
         self.app.ai.puck = puck
         self.app.actor_list.append(puck)
@@ -185,6 +189,7 @@ class AirHockeyRLEnv:
         self.hit_cooldown = 0
         self.prev_action = np.zeros(self.act_dim, dtype=np.float32)
         self.app.respawn_timer = 0
+        self.app.warp_cooldown = 0
         self.app.score_counter.mypoint = 0
         self.app.score_counter.enemypoint = 0
 

@@ -44,6 +44,32 @@ def draw_dashed_line(surface, color, start, end, width=2, dash_length=12, gap_le
         pygame.draw.line(surface, color, seg_start, seg_end, width)
         dist += step
 
+def draw_arrow(surface, color, start, end, width=2, head_length=12, head_width=8,):
+    start_v = pygame.Vector2(start)
+    end_v = pygame.Vector2(end)
+    diff = end_v - start_v
+    length = diff.length()
+
+    if length == 0:
+        return
+
+    unit = diff / length
+    perp = pygame.Vector2(-unit.y, unit.x)  # 垂直な単位ベクトル
+
+    # 矢印が先端より短い場合は三角形を縮小して崩れを防ぐ
+    hl = min(head_length, length)
+    head_base = end_v - unit * hl
+
+    left = head_base + perp * (head_width / 2)
+    right = head_base - perp * (head_width / 2)
+
+    # 軸（太い線が先端からはみ出さないよう head_base まで描画）
+    if length > hl:
+        pygame.draw.line(surface, color, start_v, head_base, width)
+
+    # 先端の三角形
+    pygame.draw.polygon(surface, color, [end_v, left, right])
+
 class Particle:
     def __init__(self, pos, vel, world, radius=10.0, color=(0, 128, 0),  postmove_strategy=None):
         self.is_alive = True
@@ -451,12 +477,14 @@ class AIMallet(BaseMallet):
         lookahead_steps=60,
         min_x_margin=20,
         max_x_margin=20,
+        blackholes=None,
     ):
         super().__init__(home_pos, radius1=35, radius2=10, color="red", world=world, puck=puck)
         self.home_pos = pygame.Vector2(home_pos)
         self.defense_x = defense_x
         self.planet1 = planet1
-        self.planet2 = planet2  
+        self.planet2 = planet2
+        self.blackholes = list(blackholes) if blackholes else []
         self.max_speed = max_speed
         self.lookahead_steps = lookahead_steps
         self.min_x_margin = min_x_margin
@@ -464,7 +492,7 @@ class AIMallet(BaseMallet):
         self.target_pos = pygame.Vector2(home_pos)
         self.frame_counter = 0
     
-    def predict_intercept(self):
+    def predict_intercept(self, add_noise=True):
         sim_dt = self.world.dt
         _, height = self.world.size
         sim_pos = pygame.Vector2(self.puck.pos)
@@ -479,8 +507,12 @@ class AIMallet(BaseMallet):
                 sim_angles[idx] += pl.angular_speed * sim_dt
                 sim_planet_pos = pl.get_pos_at_angle(sim_angles[idx])
                 total_accel += pl.compute_gravity_accel(sim_pos, sim_planet_pos)
+            for bh in self.blackholes:
+                total_accel += bh.compute_gravity_accel(sim_pos)
 
             sim_vel += total_accel * sim_dt
+            if sim_vel.length_squared() > 18.0 * 18.0:
+                sim_vel.scale_to_length(18.0)
             sim_pos += sim_vel * sim_dt
 
             # 上下壁の反射予測
@@ -492,7 +524,7 @@ class AIMallet(BaseMallet):
                 sim_vel.y *= -1
 
             if sim_pos.x >= self.defense_x:
-                noise_y = random.uniform(-12, 12)
+                noise_y = random.uniform(-12, 12) if add_noise else 0.0
                 pred_y = max(r, min(height - r, sim_pos.y + noise_y))
                 return pygame.Vector2(self.defense_x, pred_y)
 

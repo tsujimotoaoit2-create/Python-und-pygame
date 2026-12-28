@@ -15,7 +15,7 @@ from rl_env import AirHockeyRLEnv
 class ActorCritic(nn.Module):
     """PolicyNet を Actor として共有する PPO 用 Actor-Critic"""
 
-    def __init__(self, obs_dim=20, hidden_dim=256, init_log_std=-1.2):
+    def __init__(self, obs_dim=28, hidden_dim=256, init_log_std=-1.2):
         super().__init__()
         self.actor = PolicyNet(obs_dim=obs_dim, hidden_dim=hidden_dim)
         self.log_std = nn.Parameter(torch.full((2,), init_log_std, dtype=torch.float32))
@@ -80,7 +80,7 @@ def eval_policy(policy_net: PolicyNet, episodes=100, seed=2026, max_steps=600):
 def train_ppo(
     init_model_path: str,
     save_best_path: str,
-    total_updates: int = 45,
+    total_updates: int = 80,
     critic_warmup_updates: int = 5,
     rollout_steps: int = 4096,
     ppo_epochs: int = 5,
@@ -88,10 +88,10 @@ def train_ppo(
     gamma: float = 0.99,
     gae_lambda: float = 0.95,
     clip_eps: float = 0.2,
-    actor_lr: float = 3e-5,
+    actor_lr: float = 5e-5,
     critic_lr: float = 3e-4,
     ent_coef: float = 0.001,
-    kl_coef: float = 0.05,
+    kl_coef: float = 0.02,
     vf_coef: float = 0.5,
     max_grad_norm: float = 0.5,
     eval_interval: int = 5,
