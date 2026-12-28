@@ -17,13 +17,20 @@ class ActorFactory:
 
     def create_boundary(self, name):
         width, height = self.world.size
+        goal_top = (height - self.world.goal_width) // 2
+        goal_bottom = (height + self.world.goal_width) // 2
+
         geometry = {
-            "top": ((0, -1), (0, 0)),
-            "bottom": ((0, 1), (0, height)),
+            "top":          ((0, -1), (0, 0),          None),
+            "bottom":       ((0,  1), (0, height),     None),
+            "left_top":     ((-1, 0), (0, 0),          (0, goal_top)),
+            "left_bottom":  ((-1, 0), (0, goal_bottom),(goal_bottom, height)),
+            "right_top":    (( 1, 0), (width, 0),      (0, goal_top)),
+            "right_bottom": (( 1, 0), (width, goal_bottom), (goal_bottom, height)),
         }
-        normal, point_included = geometry[name]
-        return spm.Boundary(normal, point_included, self.world, self.actor_list)
-    
+        normal, point_included, y_range = geometry[name]
+        return spm.Boundary(normal, point_included, self.world, self.actor_list, y_range=y_range)
+        
 class AppMain:
     def __init__(self):
         pygame.init()
@@ -119,12 +126,13 @@ class AppMain:
         self.blackholes = [self.Blackhole1, self.Blackhole2]
         self.warp_cooldown = 0
         self.warp_cooldown_frames = 30
+        self.resolver = spm.CollisionResolver(self.world, self.actor_list, target_condition=isinstance)
         self.actor_list.extend([
             self.planet1, self.planet2,
             self.Blackhole1, self.Blackhole2,
-            self.puck, self.player, self.ai, self.score_counter,
+            self.puck, self.player, self.ai,
+            self.resolver, self.score_counter,
         ])
-        self.resolver = spm.CollisionResolver(self.world, self.actor_list, target_condition=isinstance)
         self.respawn_delay = 90
         self.respawn_timer = 0
     
@@ -142,9 +150,12 @@ class AppMain:
         self.player.puck = new_puck
         self.ai.puck = new_puck
         self.warp_cooldown = 0
-        if self.resolver not in self.actor_list:
-            self.actor_list.append(self.resolver)  # CollisionResolver にも新しいパックを認識させる
-        self.actor_list.append(new_puck)
+        if self.resolver in self.actor_list:
+            idx = self.actor_list.index(self.resolver)
+            self.actor_list.insert(idx, new_puck)
+        else:
+            self.actor_list.append(new_puck)
+            self.actor_list.append(self.resolver)
 
     def handle_blackhole_warp(self):
         if not (self.puck and self.puck.is_alive):
@@ -210,6 +221,10 @@ class AppMain:
 
         spm.draw_dashed_line(self.screen, pygame.Color("red"), top_start, top_end, 20)
         spm.draw_dashed_line(self.screen, pygame.Color("red"), bottom_start, bottom_end, 20)
+        spm.draw_dashed_line(self.screen, pygame.Color("red"), (self.width, (self.height - self.world.goal_width)//2), (self.width, 0), 20)
+        spm.draw_dashed_line(self.screen, pygame.Color("red"), (self.width, self.height), (self.width, (self.height + self.world.goal_width)//2), 20)
+        spm.draw_dashed_line(self.screen, pygame.Color("red"), (0, (self.height - self.world.goal_width)//2), (0, 0), 20)
+        spm.draw_dashed_line(self.screen, pygame.Color("red"), (0, self.height), (0, (self.height + self.world.goal_width)//2), 20)
         for a in self.actor_list:
             a.draw(self.screen)
         # ブラックホールは黒背景上で見えにくいため、輪郭のリングを描画する
