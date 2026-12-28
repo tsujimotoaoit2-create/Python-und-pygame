@@ -5,7 +5,7 @@ import math
 PgVector = pygame.math.Vector2
 
 class World:
-    def __init__(self, width, height, dt=1.0, gravity_acc=(0, 0)):
+    def __init__(self, width, height, dt=1.0, gravity_acc=(0, 0), goal_width=100):
         self.width = width
         self.height = height
         self.size = (width, height)
@@ -13,6 +13,7 @@ class World:
         self.gravity_acc = PgVector(gravity_acc)
         self.time = 0.0
         self.entities = []
+        self.goal_width = goal_width
 
     def add_entity(self, entity):
         self.entities.append(entity)
@@ -180,7 +181,7 @@ def compute_impact_force_by_fixture(p, normal, point_included, dt):
 
 class Boundary:
     def __init__(self, normal, point_included, world, actor_list,
-                target_condition=None, drawer=None):
+                target_condition=None, drawer=None, y_range=None):
         self.is_alive = True
         self.world = world
         self.drawer = drawer or (lambda surface: None)
@@ -188,6 +189,7 @@ class Boundary:
         self.normal = PgVector(normal).normalize()
         self.point_included = PgVector(point_included)
         self.actor_list = actor_list
+        self.y_range = y_range
         if target_condition is None:
             self.target_condition = is_point_mass
         else:
@@ -199,18 +201,17 @@ class Boundary:
     def draw(self, surface):
         self.drawer(surface)
 
-    def is_floor(self):
-        return self.normal == PgVector((0, 1))
-
     def generate_force(self):
         plist = [a for a in self.actor_list if self.target_condition(a, PointMass)]
         for p in plist:
+            if self.y_range is not None:
+                y_min, y_max = self.y_range
+                if not (y_min <= p.pos.y <= y_max):
+                    continue  # ゴール領域なので跳ね返さない
             f = compute_impact_force_by_fixture(p, self.normal, self.point_included, self.world.dt)
             if f is None:
                 continue
             p.receive_force(f)
-            if self.is_floor():
-                p.receive_message({"type": "floor_hit", "y": self.point_included.y})
                 
 class ScoreCounter:
     def __init__(self, width, actor_list):
@@ -627,30 +628,36 @@ class CollisionResolver:
             if self.target_condition(a, OrbitingPlanet)
         ]
 
-        for i in range(len(plist1)):
-            for j in range(len(plist2)):
-                p1 = plist1[i]
-                p2 = plist2[j]
+        for p1 in plist1:
+            for p2 in plist2:
+                if not (p1.is_alive and p2.is_alive):
+                    continue
 
-                if p1.is_alive and p2.is_alive:
-                    # 簡単な衝突判定（例：円同士の衝突）
-                    dist = (p1.pos - p2.pos).length()
-                    diff = p1.pos - p2.pos
-                    if dist < p1.radius + p2.radius:
-                        f1 = compute_impact_force_between_points_and_planet(
-                            p1, p2, self.world.dt
-                        )
-                        print(f"HIT! dist={dist:.1f}, r_sum={p1.radius + p2.radius:.1f}, f1={f1}")
+                diff = pygame.Vector2(p1.pos) - pygame.Vector2(p2.pos)
+                dist = diff.length()
+                min_dist = p1.radius + p2.radius
 
-                        if f1 is not None:
-                            p1.receive_force(f1)
+                if dist < min_dist:
+                    if dist > 0:
+                        normal = diff / dist
+                    else:
+                        # 完全に同じ座標になった場合のゼロ除算対策
+                        normal = pygame.Vector2(1, 0)
 
-                        if dist > 0:
-                            normal = diff / dist
-                        else:
-                    # 完全に同じ座標になった場合のゼロ除算対策
-                            normal = pygame.Vector2(1, 0)
-        return print(len(plist1), len(plist2))
+                    # 1. めり込みを即座に解消して惑星の外側へ押し出す
+                    p1.pos = pygame.Vector2(p2.pos) + normal * min_dist
+
+                    # 2. 公転する惑星の速度を考慮した相対速度で跳ね返す
+                    planet_vel = pygame.Vector2(
+                        -math.sin(p2.angle), math.cos(p2.angle)
+                    ) * (p2.orbit_radius * p2.angular_speed)
+                    p1_vel = pygame.Vector2(p1.vel)
+                    rel_vel = p1_vel - planet_vel
+                    vel_along_normal = rel_vel.dot(normal)
+
+                    if vel_along_normal < 0:
+                        p1_vel += normal * (-(1.0 + p2.restitution) * vel_along_normal)
+                        p1.vel = p1_vel
     
     def draw(self, screen):
         pass  # 衝突解決器自体は描画しない
