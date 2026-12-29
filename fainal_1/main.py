@@ -34,15 +34,22 @@ class ActorFactory:
 
     def create_player(self):
         base_dir = os.path.dirname(os.path.abspath(__file__))
-        file_path = os.path.join(base_dir, "../../assets/player/p1_walk{:02}.png")
-        player_images = []
-        for i in range(4, 8):
-            path = os.path.normpath(file_path.format(i))
-            if not os.path.exists(path):
-                print(f"[Player] キャラクタ画像が見つかりません: {path}")
-                return []
-            player_images.append(pygame.image.load(path).convert_alpha())
-        return player_images
+        candidates = (
+            "../../assets/player/p1_walk{:02}.png",
+            "../assets/player/p1_walk{:02}.png",
+            "assets/player/p1_walk{:02}.png",
+        )
+        for rel in candidates:
+            file_path = os.path.join(base_dir, rel)
+            if os.path.exists(os.path.normpath(file_path.format(4))):
+                player_images = []
+                for i in range(4, 8):
+                    path = os.path.normpath(file_path.format(i))
+                    player_images.append(pygame.image.load(path).convert_alpha())
+                print(f"[Player] キャラクタ画像を読み込みました: {os.path.normpath(file_path.format(4))}")
+                return player_images
+        print(f"[Player] キャラクタ画像が見つかりません（検索先: {candidates}）")
+        return []
         
 class AppMain:
     def __init__(self):
