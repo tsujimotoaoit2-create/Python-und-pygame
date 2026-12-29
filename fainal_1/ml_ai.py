@@ -154,6 +154,18 @@ class RLAIController:
             act = self.policy(obs).squeeze(0).numpy()
 
         move_dir = pygame.Vector2(float(act[0]), float(act[1]))
+        # 右側の防衛ライン（defense_x）寄りに構えて裏側への回り込み・自爆を防ぐ
+        max_x = self.world.size[0] - self.ai.radius2 - self.ai.max_x_margin
+        if puck.pos.x > self.ai.pos.x:
+            target_x = max_x
+        else:
+            target_x = self.ai.defense_x
+        dx = target_x - self.ai.pos.x
+        if abs(dx) > 1.0:
+            move_dir.x = max(-1.0, min(1.0, dx / max(1.0, self.max_speed)))
+        else:
+            move_dir.x = 0.0
+
         if move_dir.length() > 1.0:
             move_dir.normalize_ip()
 
@@ -180,6 +192,7 @@ class MLAIMallet(spm.AIMallet):
         model_path="policy.pth",
         max_speed=11.5,
         action_smoothing=1.0,
+        max_x_margin=20,
         blackholes=None,
     ):
         super().__init__(
@@ -190,6 +203,7 @@ class MLAIMallet(spm.AIMallet):
             world=world,
             puck=puck,
             max_speed=max_speed,
+            max_x_margin=max_x_margin,
             blackholes=blackholes,
         )
         self.policy = PolicyNet()

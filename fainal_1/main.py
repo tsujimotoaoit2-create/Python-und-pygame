@@ -74,14 +74,14 @@ class AppMain:
             world=self.world,
             puck=self.puck,
             G=400.0,
-            radius=40,
+            radius=30,
             restitution=1.0,
             r_min= 2.0,
             style="ice",
         )
         self.Blackhole1 = spm.Blackhole(
             pos=(self.width // 4, self.height // 4),
-            mass=10.0,
+            mass=15.0,
             world=self.world,
             puck=self.puck,
             G=400.0,
@@ -95,17 +95,18 @@ class AppMain:
         )
         self.player = spm.PlayerMallet((120, self.height // 2), radius1=35, radius2=10, color="cyan", world=self.world, puck=self.puck)
         USE_ML_AI = True  # False に戻せばいつでも元のルールベースAIに戻せる
-        AI_MAX_SPEED = 7.0  # 移動速度: 6.0(かんたん) / 7.0(ふつう) / 8.5(むずかしい) / 11.5(最強)
-        AI_RESPONSE = 0.25  # 反応の鋭さ(0.1〜1.0): 小さいほど切り返しに人間らしい遅れが出る
+        AI_MAX_SPEED = 4.5  # 移動速度: 4.5(とてもかんたん) / 5.2(ややかんたん) / 7.0(ふつう) / 8.5(むずかしい)
+        AI_RESPONSE = 0.15  # 反応の鋭さ(0.1〜1.0): 小さいほど切り返しに人間らしい遅れが出る
 
         # AppMain.__init__ 内（既存の self.ai 生成箇所）
+        ai_defense_x = self.width - 32
         if USE_ML_AI:
             from ml_ai import MLAIMallet
             base_dir = os.path.dirname(os.path.abspath(__file__))
             model_path = os.path.join(base_dir, "policy_rl_best.pth")
             self.ai = MLAIMallet(
-                home_pos=(self.width - 100, self.height // 2),
-                defense_x=self.width - 100,
+                home_pos=(ai_defense_x, self.height // 2),
+                defense_x=ai_defense_x,
                 planet1=self.planet1,
                 planet2=self.planet2,
                 world=self.world,
@@ -113,17 +114,19 @@ class AppMain:
                 model_path=model_path,
                 max_speed=AI_MAX_SPEED,
                 action_smoothing=AI_RESPONSE,
+                max_x_margin=4,
                 blackholes=[self.Blackhole1, self.Blackhole2],
             )
         else:
             self.ai = spm.AIMallet(
-                home_pos=(self.width - 100, self.height // 2),
-                defense_x=self.width - 100,
+                home_pos=(ai_defense_x, self.height // 2),
+                defense_x=ai_defense_x,
                 planet1=self.planet1,
                 planet2=self.planet2,
                 world=self.world,
                 puck=self.puck,
                 max_speed=AI_MAX_SPEED,
+                max_x_margin=4,
                 blackholes=[self.Blackhole1, self.Blackhole2],
             )
         self.score_counter = spm.ScoreCounter(self.width,self.height, self.actor_list, self.screen)
@@ -141,6 +144,9 @@ class AppMain:
         self.respawn_timer = 0
         self.state = "title"
         self.title_tick = 0
+        self.bg_tick = 0
+        self.space_bg = spm.SpaceBackground(self.width, self.height)
+        self.puck_trail = deque(maxlen=14)
         self.title_font = pygame.font.SysFont(None, 120)
         self.subtitle_font = pygame.font.SysFont(None, 42)
         self.prompt_font = pygame.font.SysFont(None, 48)
@@ -160,6 +166,7 @@ class AppMain:
         self.player.puck = new_puck
         self.ai.puck = new_puck
         self.warp_cooldown = 0
+        self.puck_trail.clear()
         if self.resolver in self.actor_list:
             idx = self.actor_list.index(self.resolver)
             self.actor_list.insert(idx, new_puck)
@@ -193,6 +200,7 @@ class AppMain:
                 src_bh.warp_pack_to_another(dst_bh.pos + exit_offset)
                 self.puck.vel = eject_dir * eject_speed
                 self.warp_cooldown = self.warp_cooldown_frames
+                self.puck_trail.clear()
                 break
     
     def update(self):
@@ -209,6 +217,9 @@ class AppMain:
             if vel.length() > max_speed:
                 vel.scale_to_length(max_speed)
                 self.puck.vel = vel
+            self.puck_trail.append((self.puck.pos.x, self.puck.pos.y))
+        else:
+            self.puck_trail.clear()
         self.score_counter.update()
         self.actor_list[:] = [a for a in self.actor_list if a.is_alive]
         has_puck = any(isinstance(a, spm.PointMass) for a in self.actor_list)
@@ -227,6 +238,7 @@ class AppMain:
         self.score_counter.reset()
         self.respawn_timer = 0
         self.warp_cooldown = 0
+        self.puck_trail.clear()
         self.actor_list[:] = [a for a in self.actor_list if not isinstance(a, spm.PointMass)]
 
         self.player.pos = pygame.Vector2(120, self.height // 2)

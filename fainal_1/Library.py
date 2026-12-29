@@ -126,7 +126,7 @@ def draw_title(screen, title_font, subtitle_font, prompt_font, hint_font, title_
         screen.blit(prompt, prompt.get_rect(center=(width // 2, height // 2 + 80)))
 
     # 操作説明
-    hint = hint_font.render("Mouse: Move Mallet (Left Half)   |   ESC: Quit", True, (150, 160, 175))
+    hint = hint_font.render("Mouse: Move Mallet (Left Half)   |   ESC: Quit", True, (165, 180, 205))
     screen.blit(hint, hint.get_rect(center=(width // 2, height - 90)))
 
     pygame.display.update()
@@ -882,13 +882,13 @@ class AIMallet(BaseMallet):
                 pred = self.predict_intercept()
                 self.target_pos = pygame.Vector2(pred.x, pred.y)
 
-            # パックがAIよりゴール側にあるときは追い越さず手前へ下がって構える
+            # パックがAIより右（ゴール側）に入り込んだときは、右壁側へ回り込むように引く
             if puck_pos.x > self.pos.x + self.radius2 * 0.5:
-                self.target_pos.x = puck_pos.x - (self.radius2 + self.puck.radius + 18)
+                self.target_pos.x = min(width - self.radius2 - self.max_x_margin, puck_pos.x + self.radius2 + self.puck.radius)
                 self.target_pos.y = puck_pos.y
             else:
                 lead_x = puck_pos.x - 12
-                self.target_pos.x = max(self.defense_x, min(width - self.max_x_margin, lead_x))
+                self.target_pos.x = max(self.defense_x, min(width - self.radius2 - self.max_x_margin, lead_x))
         else:
             self.target_pos = pygame.Vector2(self.home_pos)
 
@@ -908,9 +908,9 @@ class AIMallet(BaseMallet):
         collided = super().resolve_puck_collision()
         if collided and self.puck and self.puck.is_alive:
             cur_vel = pygame.Vector2(self.puck.vel)
-            # 自陣（左）方向への強い押し込みだけ抑える自爆ガード
-            if self.puck.pos.x > self.pos.x and cur_vel.x < -abs(prev_vel.x) * 0.8:
-                cur_vel.x *= 0.25
+            # AIの裏側（右側）にパックがあるときに右ゴール方向へ押し込む自爆を防止
+            if self.puck.pos.x > self.pos.x and cur_vel.x > 0:
+                cur_vel.x = min(cur_vel.x * 0.15, 1.0)
                 self.puck.vel = cur_vel
         return collided
 
