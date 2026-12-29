@@ -778,7 +778,24 @@ class BaseMallet:
             pygame.draw.rect(screen, hi, inner, border_radius=4)
 
 class PlayerMallet(BaseMallet):
-    """マウスで操作するプレイヤー側マレット"""
+    """マウスで操作するプレイヤー側マレット（キャラクタースプライト同行対応）"""
+    def __init__(self, pos, radius1, radius2, color, world, puck, character_images=None, anim_interval=6):
+        super().__init__(pos, radius1, radius2, color, world, puck)
+        self.anim_interval = max(1, int(anim_interval))
+        self.anim_timer = 0
+        self.anim_index = 0
+        self.character_images = []
+        if character_images:
+            target_h = int(self.radius1 * 2)
+            for img in character_images:
+                iw, ih = img.get_size()
+                if ih > 0:
+                    scale = target_h / ih
+                    scaled = pygame.transform.smoothscale(img, (max(1, int(iw * scale)), target_h))
+                else:
+                    scaled = img
+                self.character_images.append(scaled)
+
     def update(self):
         width, height = self.world.size
         mx, my = pygame.mouse.get_pos()
@@ -787,6 +804,27 @@ class PlayerMallet(BaseMallet):
         next_x = max(self.radius2, min(width // 2 - self.radius2, mx))
         next_y = max(self.radius1, min(height - self.radius1, my))
         self.move_and_resolve((next_x, next_y))
+
+        # 移動中だけ歩行アニメーションを進める
+        if self.character_images:
+            if self.vel.length() > 0.5:
+                self.anim_timer += 1
+                if self.anim_timer >= self.anim_interval:
+                    self.anim_timer = 0
+                    self.anim_index = (self.anim_index + 1) % len(self.character_images)
+            else:
+                self.anim_timer = 0
+                self.anim_index = 0
+
+    def draw(self, screen):
+        if self.character_images:
+            img = self.character_images[self.anim_index]
+            w, _ = img.get_size()
+            # マレットのすぐ後ろ（左側）に寄り添わせて描画（左端では画面内に収める）
+            cx = max(w // 2, int(self.pos.x - self.radius2 - w // 2 + 4))
+            cy = int(self.pos.y)
+            screen.blit(img, img.get_rect(center=(cx, cy)))
+        super().draw(screen)
 
 class AIMallet(BaseMallet):
     """重力を先読みして防衛ラインへ移動するAIマレット"""

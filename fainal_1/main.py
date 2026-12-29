@@ -31,6 +31,18 @@ class ActorFactory:
         }
         normal, point_included, y_range = geometry[name]
         return spm.Boundary(normal, point_included, self.world, self.actor_list, y_range=y_range)
+
+    def create_player(self):
+        base_dir = os.path.dirname(os.path.abspath(__file__))
+        file_path = os.path.join(base_dir, "../../assets/player/p1_walk{:02}.png")
+        player_images = []
+        for i in range(4, 8):
+            path = os.path.normpath(file_path.format(i))
+            if not os.path.exists(path):
+                print(f"[Player] キャラクタ画像が見つかりません: {path}")
+                return []
+            player_images.append(pygame.image.load(path).convert_alpha())
+        return player_images
         
 class AppMain:
     def __init__(self):
@@ -93,7 +105,16 @@ class AppMain:
             puck=self.puck,
             G=400.0,
         )
-        self.player = spm.PlayerMallet((120, self.height // 2), radius1=35, radius2=10, color="cyan", world=self.world, puck=self.puck)
+        player_images = self.factory.create_player()
+        self.player = spm.PlayerMallet(
+            (120, self.height // 2),
+            radius1=35,
+            radius2=10,
+            color="cyan",
+            world=self.world,
+            puck=self.puck,
+            character_images=player_images,
+        )
         USE_ML_AI = True  # False に戻せばいつでも元のルールベースAIに戻せる
         AI_MAX_SPEED = 4.5  # 移動速度: 4.5(とてもかんたん) / 5.2(ややかんたん) / 7.0(ふつう) / 8.5(むずかしい)
         AI_RESPONSE = 0.15  # 反応の鋭さ(0.1〜1.0): 小さいほど切り返しに人間らしい遅れが出る
