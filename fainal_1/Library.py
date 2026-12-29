@@ -26,31 +26,98 @@ class World:
         for entity in self.entities:
             entity.draw(screen)
 
-def draw_title(screen, title_font, subtitle_font, prompt_font, hint_font, title_tick, width, height, planet1, planet2, blackholes):
-    screen.fill(pygame.Color("black"))
+class SpaceBackground:
+    """星雲・星屑・きらめきを描画する宇宙背景（静的レイヤーを事前描画して高速化）"""
+    def __init__(self, width, height, num_stars=160, seed=42):
+        self.width = width
+        self.height = height
+        rng = random.Random(seed)
+
+        # 深い宇宙のグラデーション＋星雲を事前レンダリング
+        self.base_surface = pygame.Surface((width, height))
+        for y in range(0, height, 4):
+            t = y / max(1, height - 1)
+            r = int(4 + 8 * math.sin(t * math.pi))
+            g = int(6 + 10 * math.sin(t * math.pi))
+            b = int(18 + 22 * math.sin(t * math.pi))
+            pygame.draw.rect(self.base_surface, (r, g, b), (0, y, width, 4))
+
+        nebula = pygame.Surface((width, height), pygame.SRCALPHA)
+        nebula_blobs = [
+            (width * 0.22, height * 0.28, 360, 220, (95, 45, 160, 26)),
+            (width * 0.78, height * 0.70, 420, 260, (40, 85, 175, 24)),
+            (width * 0.50, height * 0.50, 520, 280, (25, 110, 145, 16)),
+            (width * 0.74, height * 0.24, 300, 190, (140, 55, 130, 20)),
+            (width * 0.26, height * 0.76, 320, 200, (35, 120, 135, 20)),
+        ]
+        for cx, cy, rx, ry, col in nebula_blobs:
+            for scale, alpha_scale in ((1.0, 0.45), (0.7, 0.65), (0.42, 0.9)):
+                w_el = int(rx * 2 * scale)
+                h_el = int(ry * 2 * scale)
+                c = (col[0], col[1], col[2], int(col[3] * alpha_scale))
+                pygame.draw.ellipse(nebula, c, (int(cx - w_el // 2), int(cy - h_el // 2), w_el, h_el))
+        self.base_surface.blit(nebula, (0, 0))
+
+        # きらめく星のデータ
+        star_palette = [
+            (255, 255, 255),
+            (200, 225, 255),
+            (255, 235, 195),
+            (215, 195, 255),
+        ]
+        self.stars = []
+        for _ in range(num_stars):
+            x = rng.randint(0, width - 1)
+            y = rng.randint(0, height - 1)
+            radius = 1 if rng.random() < 0.78 else 2
+            color = rng.choice(star_palette)
+            phase = rng.uniform(0.0, math.tau)
+            speed = rng.uniform(0.02, 0.07)
+            self.stars.append((x, y, radius, color, phase, speed))
+
+    def draw(self, screen, tick=0):
+        screen.blit(self.base_surface, (0, 0))
+        for x, y, r, base_col, phase, speed in self.stars:
+            twinkle = 0.55 + 0.45 * math.sin(tick * speed + phase)
+            col = (
+                int(base_col[0] * twinkle),
+                int(base_col[1] * twinkle),
+                int(base_col[2] * twinkle),
+            )
+            if r == 1:
+                screen.set_at((x, y), col)
+            else:
+                pygame.draw.circle(screen, col, (x, y), r)
+
+
+def draw_title(screen, title_font, subtitle_font, prompt_font, hint_font, title_tick, width, height, planet1, planet2, blackholes, background=None):
+    if background is not None:
+        background.draw(screen, title_tick)
+    else:
+        screen.fill((5, 8, 22))
     # 背景としてコート・惑星・ブラックホールを描画
-    pygame.draw.line(screen, (40, 40, 40), (width // 2, 0), (width // 2, height), 2)
+    pygame.draw.line(screen, (35, 55, 90), (width // 2, 0), (width // 2, height), 2)
+    pygame.draw.circle(screen, (35, 55, 90), (width // 2, height // 2), 110, 2)
     for pl in (planet1, planet2):
         pl.draw(screen)
     for bh in blackholes:
         bh.draw(screen)
-        pygame.draw.circle(screen, (140, 80, 220), bh.pos, bh.radius, 2)
 
     # 半透明オーバーレイで文字を見やすくする
     overlay = pygame.Surface((width, height), pygame.SRCALPHA)
-    overlay.fill((0, 0, 12, 150))
+    overlay.fill((4, 6, 20, 125))
     screen.blit(overlay, (0, 0))
 
     # タイトルロゴ（影付き）
     title_str = "GRAVITY AIR HOCKEY"
-    shadow = title_font.render(title_str, True, (0, 90, 130))
-    title = title_font.render(title_str, True, pygame.Color("cyan"))
+    shadow = title_font.render(title_str, True, (0, 90, 150))
+    title = title_font.render(title_str, True, (130, 240, 255))
     title_rect = title.get_rect(center=(width // 2, height // 2 - 120))
     screen.blit(shadow, title_rect.move(4, 4))
     screen.blit(title, title_rect)
 
     # サブタイトル
-    sub = subtitle_font.render("Planets & Blackholes Edition", True, (200, 180, 255))
+    sub = subtitle_font.render("Planets & Blackholes Edition", True, (210, 185, 255))
     screen.blit(sub, sub.get_rect(center=(width // 2, height // 2 - 45)))
 
     # 点滅するスタート案内
@@ -262,8 +329,9 @@ class ScoreCounter:
         self.mypoint = 0
         self.enemypoint = 0
         self.is_alive = True  # actor_list から消えないように True にする
-        self.font = pygame.font.SysFont(None, 48)
-        self.status_font = pygame.font.SysFont(None, 36)
+        self.font = pygame.font.SysFont(None, 56)
+        self.label_font = pygame.font.SysFont(None, 24)
+        self.status_font = pygame.font.SysFont(None, 32)
         self.result_font = pygame.font.SysFont(None, 96)
         self.button_font = pygame.font.SysFont(None, 44)
 
@@ -291,22 +359,51 @@ class ScoreCounter:
                     actor.is_alive = False  # 二重カウント防止＆ボール消去
 
     def draw(self, screen):
-        # 画面上部中央にスコアを描画
-        score_text = f"{self.mypoint}  -  {self.enemypoint}"
-        img = self.font.render(score_text, True, pygame.Color("white"))
-        rect = img.get_rect(center=(self.width // 2, 40))
-        screen.blit(img, rect)
+        # 上部中央に半透明の宇宙HUD風スコアパネルを描画
+        panel_w, panel_h = 340, 62
+        panel_x = self.width // 2 - panel_w // 2
+        panel_y = 22
+        panel_rect = pygame.Rect(panel_x, panel_y, panel_w, panel_h)
 
-        # 9-9以降のデュース・アドバンテージ表示
+        panel = pygame.Surface((panel_w, panel_h), pygame.SRCALPHA)
+        pygame.draw.rect(panel, (6, 12, 32, 215), (0, 0, panel_w, panel_h), border_radius=14)
+        pygame.draw.rect(panel, (95, 195, 255, 220), (0, 0, panel_w, panel_h), 2, border_radius=14)
+        screen.blit(panel, panel_rect.topleft)
+
+        cy = panel_rect.centery
+        # 左側: PLAYER ラベル＋得点（シアン）
+        p_label = self.label_font.render("PLAYER", True, (130, 225, 255))
+        screen.blit(p_label, p_label.get_rect(midleft=(panel_x + 18, cy)))
+        my_img = self.font.render(str(self.mypoint), True, (120, 245, 255))
+        screen.blit(my_img, my_img.get_rect(center=(self.width // 2 - 42, cy + 1)))
+
+        # 中央区切り
+        sep_img = self.font.render("-", True, (210, 220, 240))
+        screen.blit(sep_img, sep_img.get_rect(center=(self.width // 2, cy - 1)))
+
+        # 右側: 得点＋AI ラベル（ピンクレッド）
+        en_img = self.font.render(str(self.enemypoint), True, (255, 120, 155))
+        screen.blit(en_img, en_img.get_rect(center=(self.width // 2 + 42, cy + 1)))
+        ai_label = self.label_font.render("AI", True, (255, 145, 175))
+        screen.blit(ai_label, ai_label.get_rect(midright=(panel_x + panel_w - 22, cy)))
+
+        # 9-9以降のデュース・アドバンテージ表示（背景バッジ付き）
         if self.is_deuce_phase():
             if self.mypoint == self.enemypoint:
                 status_txt, status_color = "DEUCE (Win by 2)", pygame.Color("gold")
             elif self.mypoint > self.enemypoint:
-                status_txt, status_color = "ADVANTAGE: PLAYER", pygame.Color("cyan")
+                status_txt, status_color = "ADVANTAGE: PLAYER", (120, 245, 255)
             else:
-                status_txt, status_color = "ADVANTAGE: AI", pygame.Color("orange")
+                status_txt, status_color = "ADVANTAGE: AI", (255, 150, 120)
             s_img = self.status_font.render(status_txt, True, status_color)
-            screen.blit(s_img, s_img.get_rect(center=(self.width // 2, 80)))
+            badge_w = s_img.get_width() + 28
+            badge_h = s_img.get_height() + 10
+            badge_rect = pygame.Rect(self.width // 2 - badge_w // 2, panel_rect.bottom + 8, badge_w, badge_h)
+            badge = pygame.Surface((badge_w, badge_h), pygame.SRCALPHA)
+            pygame.draw.rect(badge, (8, 12, 30, 210), (0, 0, badge_w, badge_h), border_radius=10)
+            pygame.draw.rect(badge, (*status_color[:3], 200), (0, 0, badge_w, badge_h), 1, border_radius=10)
+            screen.blit(badge, badge_rect.topleft)
+            screen.blit(s_img, s_img.get_rect(center=badge_rect.center))
 
     def finish(self):
         # ゲーム終了時の勝敗・最終スコア表示
@@ -385,7 +482,7 @@ class Planet:
 
 class OrbitingPlanet:
     """公転しながらパックに万有引力を与えるアクター"""
-    def __init__(self, center, orbit_radius, angular_speed, mass, world, puck, G=500.0, radius=30, restitution=0.9, softening=35.0,planet=None, r_min= 2.0):
+    def __init__(self, center, orbit_radius, angular_speed, mass, world, puck, G=500.0, radius=30, restitution=0.9, softening=35.0, planet=None, r_min=2.0, style="saturn"):
         self.center = pygame.Vector2(center)
         self.orbit_radius = orbit_radius
         self.angular_speed = angular_speed
@@ -399,8 +496,62 @@ class OrbitingPlanet:
         self.restitution = restitution
         self.radius = radius
         self.radius_min = r_min
+        self.style = style
         self.is_alive = True
         self.pos = self.get_pos_at_angle(self.angle)
+        self._sprite = self._build_planet_sprite()
+
+    def _build_planet_sprite(self):
+        r = int(self.radius)
+        pad = int(r * 1.4) + 18
+        size = (r + pad) * 2
+        surf = pygame.Surface((size, size), pygame.SRCALPHA)
+        cx = cy = size // 2
+
+        if self.style == "ice":
+            glow_col = (80, 190, 255)
+            base_col = (48, 128, 215)
+            band_cols = [(75, 170, 240, 120), (30, 85, 165, 130), (120, 215, 255, 90)]
+            hi_col = (195, 245, 255, 110)
+            has_ring = False
+        else:
+            glow_col = (255, 195, 95)
+            base_col = (218, 162, 82)
+            band_cols = [(242, 200, 125, 125), (175, 112, 58, 135), (255, 224, 155, 100)]
+            hi_col = (255, 245, 210, 115)
+            has_ring = True
+
+        # 大気グロウ
+        for extra, alpha in ((16, 22), (10, 42), (5, 70)):
+            pygame.draw.circle(surf, (*glow_col, alpha), (cx, cy), r + extra)
+
+        # 土星型の後ろ側リング
+        if has_ring:
+            ring_surf = pygame.Surface((size, size), pygame.SRCALPHA)
+            rw, rh = int(r * 2.15), int(r * 0.65)
+            pygame.draw.ellipse(ring_surf, (235, 205, 150, 135), (cx - rw, cy - rh, rw * 2, rh * 2), 6)
+            pygame.draw.ellipse(ring_surf, (190, 155, 110, 95), (cx - rw + 8, cy - rh + 4, (rw - 8) * 2, (rh - 4) * 2), 3)
+            rotated = pygame.transform.rotate(ring_surf, -22)
+            surf.blit(rotated, rotated.get_rect(center=(cx, cy)))
+
+        # 惑星本体＋縞模様（円形マスクでクリップ）
+        body = pygame.Surface((r * 2, r * 2), pygame.SRCALPHA)
+        pygame.draw.circle(body, base_col, (r, r), r)
+        for idx, bcol in enumerate(band_cols):
+            by = int(r * (0.45 + idx * 0.45))
+            bh = max(4, int(r * 0.24))
+            pygame.draw.ellipse(body, bcol, (-r // 2, by - bh // 2, r * 3, bh))
+        # 立体感の影とハイライト
+        pygame.draw.circle(body, (10, 14, 30, 85), (int(r * 1.28), int(r * 1.22)), r)
+        pygame.draw.circle(body, hi_col, (int(r * 0.68), int(r * 0.66)), max(4, int(r * 0.36)))
+        mask = pygame.Surface((r * 2, r * 2), pygame.SRCALPHA)
+        pygame.draw.circle(mask, (255, 255, 255, 255), (r, r), r)
+        body.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MIN)
+        surf.blit(body, (cx - r, cy - r))
+
+        # 細い輪郭
+        pygame.draw.circle(surf, (*glow_col, 140), (cx, cy), r, 1)
+        return surf
 
     def get_pos_at_angle(self, angle):
         return self.center + pygame.Vector2(
@@ -433,9 +584,11 @@ class OrbitingPlanet:
 
     def draw(self, screen):
         # 公転軌道と重力圏のガイド円
-        pygame.draw.circle(screen, (40, 50, 65), self.center, self.orbit_radius, 1)
-        pygame.draw.circle(screen, (60, 55, 35), self.pos, 80, 1)
-        pygame.draw.circle(screen, pygame.Color("yellow"), self.pos, self.radius)
+        orbit_col = (42, 68, 102) if self.style == "ice" else (78, 66, 52)
+        pygame.draw.circle(screen, orbit_col, (int(self.center.x), int(self.center.y)), int(self.orbit_radius), 1)
+        pygame.draw.circle(screen, (55, 65, 90), (int(self.pos.x), int(self.pos.y)), 80, 1)
+        rect = self._sprite.get_rect(center=(int(self.pos.x), int(self.pos.y)))
+        screen.blit(self._sprite, rect)
 
 class Blackhole:
     """ブラックホールのようにパックを吸い込むアクター"""
@@ -448,6 +601,29 @@ class Blackhole:
         self.softening = softening
         self.radius = 18
         self.is_alive = True
+        self.spin_angle = random.uniform(0.0, math.tau)
+        self._halo = self._build_halo()
+
+    def _build_halo(self):
+        max_r = 84
+        size = max_r * 2
+        surf = pygame.Surface((size, size), pygame.SRCALPHA)
+        cx = cy = max_r
+        # 重力レンズ風の多層ハロー
+        rings = [
+            (78, (75, 40, 145, 22)),
+            (58, (110, 50, 195, 34)),
+            (42, (155, 70, 235, 58)),
+            (30, (215, 115, 255, 95)),
+            (23, (255, 185, 110, 165)),
+        ]
+        for rad, col in rings:
+            pygame.draw.circle(surf, col, (cx, cy), rad)
+        # 事象の地平面（漆黒のコア）
+        pygame.draw.circle(surf, (4, 2, 10, 255), (cx, cy), self.radius)
+        # 光子リング
+        pygame.draw.circle(surf, (255, 220, 160, 230), (cx, cy), self.radius + 1, 2)
+        return surf
 
     def compute_gravity_accel(self, target_pos):
         """AIの予測計算からも共通で呼び出す重力加速度関数"""
@@ -460,6 +636,7 @@ class Blackhole:
 
     def update(self):
         dt = self.world.dt
+        self.spin_angle += 0.06 * dt
 
         # パックが存在すれば重力を適用
         if self.puck and self.puck.is_alive:
@@ -467,8 +644,20 @@ class Blackhole:
             self.puck.vel = pygame.Vector2(self.puck.vel) + accel * dt
 
     def draw(self, screen):
-        pygame.draw.circle(screen, (30, 30, 30), self.pos, 80, 1)
-        pygame.draw.circle(screen, pygame.Color("black"), self.pos, self.radius)
+        cx, cy = int(self.pos.x), int(self.pos.y)
+        self.spin_angle += 0.03
+        screen.blit(self._halo, self._halo.get_rect(center=(cx, cy)))
+
+        # 渦を巻く降着円盤のアーク
+        for i, (rad, col, width) in enumerate((
+            (32, (200, 120, 255), 2),
+            (46, (140, 80, 230), 2),
+            (62, (95, 65, 185), 1),
+        )):
+            start_a = self.spin_angle * (1.2 - i * 0.25) + i * 2.1
+            arc_rect = pygame.Rect(cx - rad, cy - rad, rad * 2, rad * 2)
+            pygame.draw.arc(screen, col, arc_rect, start_a, start_a + 1.5, width)
+            pygame.draw.arc(screen, col, arc_rect, start_a + math.pi, start_a + math.pi + 1.2, width)
 
     def warp_pack_to_another(self, target_pos):
         """パックを別の位置にワープさせる（ブラックホールの中心に吸い込まれたとき）"""
@@ -571,7 +760,22 @@ class BaseMallet:
         self.prev_pos = pygame.Vector2(self.pos)
 
     def draw(self, screen):
-        pygame.draw.polygon(screen, pygame.Color(self.color), self.get_polygon_points())
+        rect = pygame.Rect(
+            int(self.pos.x - self.radius2),
+            int(self.pos.y - self.radius1),
+            int(self.radius2 * 2),
+            int(self.radius1 * 2),
+        )
+        col = pygame.Color(self.color)
+        # ネオン風の光彩＋本体＋ハイライト
+        glow = pygame.Surface((rect.width + 16, rect.height + 16), pygame.SRCALPHA)
+        pygame.draw.rect(glow, (col.r, col.g, col.b, 55), glow.get_rect(), border_radius=10)
+        screen.blit(glow, (rect.x - 8, rect.y - 8))
+        pygame.draw.rect(screen, col, rect, border_radius=6)
+        inner = rect.inflate(-6, -10)
+        if inner.width > 0 and inner.height > 0:
+            hi = (min(255, col.r + 120), min(255, col.g + 120), min(255, col.b + 120))
+            pygame.draw.rect(screen, hi, inner, border_radius=4)
 
 class PlayerMallet(BaseMallet):
     """マウスで操作するプレイヤー側マレット"""

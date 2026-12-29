@@ -1,3 +1,4 @@
+from collections import deque
 import os
 import pygame
 import Library as spm
@@ -62,7 +63,8 @@ class AppMain:
             G=400.0,
             radius=30,
             restitution=1.0,
-            r_min= 2.0
+            r_min= 2.0,
+            style="saturn",
         )
         self.planet2 = spm.OrbitingPlanet(
             center=(self.width*3 // 4, self.height // 4),
@@ -74,7 +76,8 @@ class AppMain:
             G=400.0,
             radius=40,
             restitution=1.0,
-            r_min= 2.0
+            r_min= 2.0,
+            style="ice",
         )
         self.Blackhole1 = spm.Blackhole(
             pos=(self.width // 4, self.height // 4),
@@ -237,23 +240,47 @@ class AppMain:
         self.spawn_new_puck()
 
     def draw(self, flip=True):
-        self.screen.fill(pygame.Color("black"))
-        # センターライン
-        pygame.draw.line(self.screen, (50, 50, 50), (self.world.size[0] // 2, 0), (self.world.size[0] // 2, self.world.size[1]), 2)
-        top_start, top_end = (0, 0), (self.width, 0)
-        bottom_start, bottom_end = (0, self.height), (self.width, self.height)
+        self.bg_tick += 1
+        self.space_bg.draw(self.screen, self.bg_tick)
 
-        spm.draw_dashed_line(self.screen, pygame.Color("red"), top_start, top_end, 20)
-        spm.draw_dashed_line(self.screen, pygame.Color("red"), bottom_start, bottom_end, 20)
-        spm.draw_dashed_line(self.screen, pygame.Color("red"), (self.width, (self.height - self.world.goal_width)//2), (self.width, 0), 20)
-        spm.draw_dashed_line(self.screen, pygame.Color("red"), (self.width, self.height), (self.width, (self.height + self.world.goal_width)//2), 20)
-        spm.draw_dashed_line(self.screen, pygame.Color("red"), (0, (self.height - self.world.goal_width)//2), (0, 0), 20)
-        spm.draw_dashed_line(self.screen, pygame.Color("red"), (0, self.height), (0, (self.height + self.world.goal_width)//2), 20)
+        # 宇宙コートのセンターライン＆センターサークル
+        pygame.draw.line(self.screen, (40, 70, 115), (self.width // 2, 0), (self.width // 2, self.height), 2)
+        pygame.draw.circle(self.screen, (40, 70, 115), (self.width // 2, self.height // 2), 110, 2)
+        pygame.draw.circle(self.screen, (70, 125, 190), (self.width // 2, self.height // 2), 6)
+
+        # ネオンエネルギーバリア風の壁（上下＆ゴール左右）
+        goal_top = (self.height - self.world.goal_width) // 2
+        goal_bottom = (self.height + self.world.goal_width) // 2
+        wall_col = (70, 190, 255)
+        spm.draw_dashed_line(self.screen, wall_col, (0, 0), (self.width, 0), 16)
+        spm.draw_dashed_line(self.screen, wall_col, (0, self.height), (self.width, self.height), 16)
+        spm.draw_dashed_line(self.screen, (255, 85, 130), (self.width, goal_top), (self.width, 0), 16)
+        spm.draw_dashed_line(self.screen, (255, 85, 130), (self.width, self.height), (self.width, goal_bottom), 16)
+        spm.draw_dashed_line(self.screen, (75, 225, 255), (0, goal_top), (0, 0), 16)
+        spm.draw_dashed_line(self.screen, (75, 225, 255), (0, self.height), (0, goal_bottom), 16)
+
+        # ゴールポストのマーカー
+        for gx, gcol in ((4, (110, 240, 255)), (self.width - 4, (255, 120, 160))):
+            pygame.draw.circle(self.screen, gcol, (gx, goal_top), 7)
+            pygame.draw.circle(self.screen, gcol, (gx, goal_bottom), 7)
+
+        # パックの光の軌跡（彗星トレイル）
+        if len(self.puck_trail) > 1:
+            n = len(self.puck_trail)
+            for idx, (tx, ty) in enumerate(self.puck_trail):
+                ratio = (idx + 1) / n
+                rad = max(2, int(self.puck.radius * 0.75 * ratio))
+                col = (int(90 * ratio), int(210 * ratio), int(255 * ratio))
+                pygame.draw.circle(self.screen, col, (int(tx), int(ty)), rad)
+
         for a in self.actor_list:
             a.draw(self.screen)
-        # ブラックホールは黒背景上で見えにくいため、輪郭のリングを描画する
-        for bh in self.blackholes:
-            pygame.draw.circle(self.screen, (140, 80, 220), bh.pos, bh.radius, 2)
+
+        # パック本体の光彩
+        if self.puck and self.puck.is_alive:
+            px, py = int(self.puck.pos.x), int(self.puck.pos.y)
+            pygame.draw.circle(self.screen, (150, 240, 255), (px, py), self.puck.radius + 3, 2)
+
         if flip:
             pygame.display.update()
 
@@ -307,6 +334,7 @@ class AppMain:
                     self.planet1,
                     self.planet2,
                     self.blackholes,
+                    background=self.space_bg,
                 )
             elif self.state == "playing":
                 self.update()
