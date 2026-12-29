@@ -5,7 +5,7 @@ import math
 PgVector = pygame.math.Vector2
 
 class World:
-    def __init__(self, width, height, dt=1.0, gravity_acc=(0, 0), goal_width=100):
+    def __init__(self, width, height, dt=1.0, gravity_acc=(0, 0), goal_width=300):
         self.width = width
         self.height = height
         self.size = (width, height)
@@ -25,6 +25,45 @@ class World:
     def draw(self, screen):
         for entity in self.entities:
             entity.draw(screen)
+
+def draw_title(screen, title_font, subtitle_font, prompt_font, hint_font, title_tick, width, height, planet1, planet2, blackholes):
+    screen.fill(pygame.Color("black"))
+    # 背景としてコート・惑星・ブラックホールを描画
+    pygame.draw.line(screen, (40, 40, 40), (width // 2, 0), (width // 2, height), 2)
+    for pl in (planet1, planet2):
+        pl.draw(screen)
+    for bh in blackholes:
+        bh.draw(screen)
+        pygame.draw.circle(screen, (140, 80, 220), bh.pos, bh.radius, 2)
+
+    # 半透明オーバーレイで文字を見やすくする
+    overlay = pygame.Surface((width, height), pygame.SRCALPHA)
+    overlay.fill((0, 0, 12, 150))
+    screen.blit(overlay, (0, 0))
+
+    # タイトルロゴ（影付き）
+    title_str = "GRAVITY AIR HOCKEY"
+    shadow = title_font.render(title_str, True, (0, 90, 130))
+    title = title_font.render(title_str, True, pygame.Color("cyan"))
+    title_rect = title.get_rect(center=(width // 2, height // 2 - 120))
+    screen.blit(shadow, title_rect.move(4, 4))
+    screen.blit(title, title_rect)
+
+    # サブタイトル
+    sub = subtitle_font.render("Planets & Blackholes Edition", True, (200, 180, 255))
+    screen.blit(sub, sub.get_rect(center=(width // 2, height // 2 - 45)))
+
+    # 点滅するスタート案内
+    if (title_tick // 30) % 2 == 0:
+        prompt = prompt_font.render("CLICK or PRESS SPACE / ENTER TO START", True, pygame.Color("white"))
+        screen.blit(prompt, prompt.get_rect(center=(width // 2, height // 2 + 80)))
+
+    # 操作説明
+    hint = hint_font.render("Mouse: Move Mallet (Left Half)   |   ESC: Quit", True, (150, 160, 175))
+    screen.blit(hint, hint.get_rect(center=(width // 2, height - 90)))
+
+    pygame.display.update()
+
 
 def draw_dashed_line(surface, color, start, end, width=2, dash_length=12, gap_length=8):
     """start から end まで破線を描画する"""
@@ -70,6 +109,7 @@ def draw_arrow(surface, color, start, end, width=2, head_length=12, head_width=8
 
     # 先端の三角形
     pygame.draw.polygon(surface, color, [end_v, left, right])
+
 
 class Particle:
     def __init__(self, pos, vel, world, radius=10.0, color=(0, 128, 0),  postmove_strategy=None):
@@ -214,13 +254,29 @@ class Boundary:
             p.receive_force(f)
                 
 class ScoreCounter:
-    def __init__(self, width, actor_list):
+    def __init__(self, width, height, actor_list, screen):
         self.width = width
+        self.height = height
         self.actor_list = actor_list
+        self.screen = screen
         self.mypoint = 0
         self.enemypoint = 0
         self.is_alive = True  # actor_list から消えないように True にする
         self.font = pygame.font.SysFont(None, 48)
+        self.status_font = pygame.font.SysFont(None, 36)
+        self.result_font = pygame.font.SysFont(None, 96)
+        self.button_font = pygame.font.SysFont(None, 44)
+
+    def get_winner(self):
+        """10点先取、9-9以降は2点差がついた時点で勝者を返す"""
+        if self.mypoint >= 10 and self.mypoint - self.enemypoint >= 2:
+            return "player"
+        if self.enemypoint >= 10 and self.enemypoint - self.mypoint >= 2:
+            return "enemy"
+        return None
+
+    def is_deuce_phase(self):
+        return self.mypoint >= 9 and self.enemypoint >= 9 and self.get_winner() is None
 
     def update(self):
         # actor_list の中からボール（PointMass）を探す
@@ -240,6 +296,69 @@ class ScoreCounter:
         img = self.font.render(score_text, True, pygame.Color("white"))
         rect = img.get_rect(center=(self.width // 2, 40))
         screen.blit(img, rect)
+
+        # 9-9以降のデュース・アドバンテージ表示
+        if self.is_deuce_phase():
+            if self.mypoint == self.enemypoint:
+                status_txt, status_color = "DEUCE (Win by 2)", pygame.Color("gold")
+            elif self.mypoint > self.enemypoint:
+                status_txt, status_color = "ADVANTAGE: PLAYER", pygame.Color("cyan")
+            else:
+                status_txt, status_color = "ADVANTAGE: AI", pygame.Color("orange")
+            s_img = self.status_font.render(status_txt, True, status_color)
+            screen.blit(s_img, s_img.get_rect(center=(self.width // 2, 80)))
+
+    def finish(self):
+        # ゲーム終了時の勝敗・最終スコア表示
+        winner = self.get_winner()
+        if winner == "player":
+            title_txt, title_color = "YOU WIN!", pygame.Color("cyan")
+        else:
+            title_txt, title_color = "YOU LOSE!", pygame.Color("red")
+
+        win_img = self.result_font.render(title_txt, True, title_color)
+        self.screen.blit(win_img, win_img.get_rect(center=(self.width // 2, self.height // 2 - 110)))
+
+        final_score_txt = f"Final Score: Player {self.mypoint} - {self.enemypoint} AI"
+        if max(self.mypoint, self.enemypoint) > 10:
+            final_score_txt += "  (DEUCE)"
+        img1 = self.font.render(final_score_txt, True, pygame.Color("yellow"))
+        self.screen.blit(img1, img1.get_rect(center=(self.width // 2, self.height // 2 - 25)))
+
+    def reset(self):
+        self.mypoint = 0
+        self.enemypoint = 0
+        self.is_alive = True
+
+    def draw_choice(self, screen, mouse_pos=None):
+        """勝敗画面に「続ける / やめる」ボタンを描画し、(continue_rect, quit_rect) を返す"""
+        overlay = pygame.Surface((self.width, self.height), pygame.SRCALPHA)
+        overlay.fill((0, 0, 12, 175))
+        screen.blit(overlay, (0, 0))
+
+        self.finish()
+
+        btn_w, btn_h = 260, 64
+        gap = 60
+        cy = self.height // 2 + 80
+        continue_rect = pygame.Rect(self.width // 2 - btn_w - gap // 2, cy - btn_h // 2, btn_w, btn_h)
+        quit_rect = pygame.Rect(self.width // 2 + gap // 2, cy - btn_h // 2, btn_w, btn_h)
+
+        for rect, label, base_col, hover_col in (
+            (continue_rect, "CONTINUE", (20, 110, 140), (40, 165, 200)),
+            (quit_rect, "QUIT", (130, 35, 45), (185, 55, 65)),
+        ):
+            is_hover = mouse_pos is not None and rect.collidepoint(mouse_pos)
+            color = hover_col if is_hover else base_col
+            pygame.draw.rect(screen, color, rect, border_radius=12)
+            pygame.draw.rect(screen, pygame.Color("white"), rect, 2, border_radius=12)
+            txt = self.button_font.render(label, True, pygame.Color("white"))
+            screen.blit(txt, txt.get_rect(center=rect.center))
+
+        hint_txt = "Click button  |  SPACE / ENTER: Continue   Q / ESC: Quit"
+        hint_img = self.status_font.render(hint_txt, True, (180, 190, 205))
+        screen.blit(hint_img, hint_img.get_rect(center=(self.width // 2, cy + 80)))
+        return continue_rect, quit_rect
 
 class Planet:
     """公転する惑星のクラス（予測計算でも共有利用）"""
@@ -382,7 +501,7 @@ class BaseMallet:
 
     def resolve_puck_collision(self):
         if not (self.puck and self.puck.is_alive):
-            return
+            return False
 
         puck_pos = pygame.Vector2(self.puck.pos)
         puck_vel = pygame.Vector2(self.puck.vel)
@@ -398,7 +517,7 @@ class BaseMallet:
 
         # 距離がパックの半径以上なら衝突していない
         if dist >= r:
-            return
+            return False
 
         # 2. 法線ベクトルとめり込み量を決定
         if dist > 0:
@@ -430,6 +549,7 @@ class BaseMallet:
 
         self.puck.pos = puck_pos
         self.puck.vel = puck_vel
+        return True
 
     def move_and_resolve(self, next_pos, step_size=4.0):
         """現在位置から next_pos まで step_size ごとに刻みながら衝突判定を行う"""
@@ -581,13 +701,14 @@ class AIMallet(BaseMallet):
 
     def resolve_puck_collision(self):
         prev_vel = pygame.Vector2(self.puck.vel)
-        super().resolve_puck_collision()
-        if self.puck and self.puck.is_alive:
+        collided = super().resolve_puck_collision()
+        if collided and self.puck and self.puck.is_alive:
             cur_vel = pygame.Vector2(self.puck.vel)
             # 自陣（左）方向への強い押し込みだけ抑える自爆ガード
             if self.puck.pos.x > self.pos.x and cur_vel.x < -abs(prev_vel.x) * 0.8:
                 cur_vel.x *= 0.25
                 self.puck.vel = cur_vel
+        return collided
 
 def compute_impact_force_between_points_and_planet(p, planet, dt):
     """惑星とパックの衝突時の力を計算する（惑星は固定されている前提）"""

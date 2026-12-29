@@ -23,10 +23,10 @@ class ActorFactory:
         geometry = {
             "top":          ((0, -1), (0, 0),          None),
             "bottom":       ((0,  1), (0, height),     None),
-            "left_top":     ((-1, 0), (0, 0),          (0, goal_top)),
-            "left_bottom":  ((-1, 0), (0, goal_bottom),(goal_bottom, height)),
-            "right_top":    (( 1, 0), (width, 0),      (0, goal_top)),
-            "right_bottom": (( 1, 0), (width, goal_bottom), (goal_bottom, height)),
+            "left_top":     ((-1, 0), (0, 0),          (-float("inf"), goal_top)),
+            "left_bottom":  ((-1, 0), (0, goal_bottom), (goal_bottom, float("inf"))),
+            "right_top":    (( 1, 0), (width, 0),      (-float("inf"), goal_top)),
+            "right_bottom": (( 1, 0), (width, goal_bottom), (goal_bottom, float("inf"))),
         }
         normal, point_included, y_range = geometry[name]
         return spm.Boundary(normal, point_included, self.world, self.actor_list, y_range=y_range)
@@ -36,6 +36,7 @@ class AppMain:
         pygame.init()
         self.width, self.height = 1600, 900
         self.screen = pygame.display.set_mode((self.width, self.height))
+        pygame.display.set_caption("GRAVITY AIR HOCKEY")
 
         # 元のコードと同じ dt=1.0 スケール
         self.world = spm.World(self.width, self.height, dt=1.0, gravity_acc=(0, 0))
@@ -44,7 +45,7 @@ class AppMain:
         self.puck = None
 
         # 壁の生成
-        for side in ("top", "bottom"):
+        for side in ("top", "bottom", "left_top", "left_bottom", "right_top", "right_bottom"):
             self.actor_list.append(self.factory.create_boundary(side))
 
 
@@ -60,7 +61,7 @@ class AppMain:
             puck=self.puck,
             G=400.0,
             radius=30,
-            restitution=0.5,
+            restitution=1.0,
             r_min= 2.0
         )
         self.planet2 = spm.OrbitingPlanet(
@@ -72,7 +73,7 @@ class AppMain:
             puck=self.puck,
             G=400.0,
             radius=40,
-            restitution=0.5,
+            restitution=1.0,
             r_min= 2.0
         )
         self.Blackhole1 = spm.Blackhole(
@@ -122,7 +123,7 @@ class AppMain:
                 max_speed=AI_MAX_SPEED,
                 blackholes=[self.Blackhole1, self.Blackhole2],
             )
-        self.score_counter = spm.ScoreCounter(self.width, self.actor_list)
+        self.score_counter = spm.ScoreCounter(self.width,self.height, self.actor_list, self.screen)
         self.blackholes = [self.Blackhole1, self.Blackhole2]
         self.warp_cooldown = 0
         self.warp_cooldown_frames = 30
@@ -135,6 +136,12 @@ class AppMain:
         ])
         self.respawn_delay = 90
         self.respawn_timer = 0
+        self.state = "title"
+        self.title_tick = 0
+        self.title_font = pygame.font.SysFont(None, 120)
+        self.subtitle_font = pygame.font.SysFont(None, 42)
+        self.prompt_font = pygame.font.SysFont(None, 48)
+        self.hint_font = pygame.font.SysFont(None, 32)
     
     def spawn_new_puck(self):
         width, height = self.world.size
@@ -212,7 +219,24 @@ class AppMain:
         else:
             self.respawn_timer = 0
 
-    def draw(self):
+    def reset_match(self):
+        """新しい試合のためにスコア・パック・マレット・惑星を初期状態へ戻す"""
+        self.score_counter.reset()
+        self.respawn_timer = 0
+        self.warp_cooldown = 0
+        self.actor_list[:] = [a for a in self.actor_list if not isinstance(a, spm.PointMass)]
+
+        self.player.pos = pygame.Vector2(120, self.height // 2)
+        self.player.prev_pos = pygame.Vector2(120, self.height // 2)
+        self.player.vel = pygame.Vector2(0, 0)
+
+        self.ai.pos = pygame.Vector2(self.ai.home_pos)
+        self.ai.prev_pos = pygame.Vector2(self.ai.home_pos)
+        self.ai.vel = pygame.Vector2(0, 0)
+
+        self.spawn_new_puck()
+
+    def draw(self, flip=True):
         self.screen.fill(pygame.Color("black"))
         # センターライン
         pygame.draw.line(self.screen, (50, 50, 50), (self.world.size[0] // 2, 0), (self.world.size[0] // 2, self.world.size[1]), 2)
@@ -230,18 +254,72 @@ class AppMain:
         # ブラックホールは黒背景上で見えにくいため、輪郭のリングを描画する
         for bh in self.blackholes:
             pygame.draw.circle(self.screen, (140, 80, 220), bh.pos, bh.radius, 2)
-        pygame.display.update()
+        if flip:
+            pygame.display.update()
 
     def run(self):
         clock = pygame.time.Clock()
+        continue_rect = None
+        quit_rect = None
+
         while True:
             clock.tick(60)
             for event in pygame.event.get():
                 if event.type == pygame.QUIT or (event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE):
                     pygame.quit()
                     return
-            self.update()
-            self.draw()
+
+                if self.state == "title":
+                    if event.type == pygame.MOUSEBUTTONDOWN or (
+                        event.type == pygame.KEYDOWN and event.key in (pygame.K_SPACE, pygame.K_RETURN)
+                    ):
+                        self.state = "playing"
+                elif self.state == "choice":
+                    if event.type == pygame.KEYDOWN:
+                        if event.key in (pygame.K_SPACE, pygame.K_RETURN):
+                            self.reset_match()
+                            self.state = "playing"
+                        elif event.key == pygame.K_q:
+                            pygame.quit()
+                            return
+                    elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                        if continue_rect and continue_rect.collidepoint(event.pos):
+                            self.reset_match()
+                            self.state = "playing"
+                        elif quit_rect and quit_rect.collidepoint(event.pos):
+                            pygame.quit()
+                            return
+
+            if self.state == "title":
+                self.title_tick += 1
+                for pl in (self.planet1, self.planet2):
+                    pl.angle += pl.angular_speed * self.world.dt
+                    pl.pos = pl.get_pos_at_angle(pl.angle)
+                spm.draw_title(
+                    self.screen,
+                    self.title_font,
+                    self.subtitle_font,
+                    self.prompt_font,
+                    self.hint_font,
+                    self.title_tick,
+                    self.width,
+                    self.height,
+                    self.planet1,
+                    self.planet2,
+                    self.blackholes,
+                )
+            elif self.state == "playing":
+                self.update()
+                if self.score_counter.get_winner() is not None:
+                    self.state = "choice"
+                self.draw()
+            elif self.state == "choice":
+                self.draw(flip=False)
+                continue_rect, quit_rect = self.score_counter.draw_choice(
+                    self.screen, mouse_pos=pygame.mouse.get_pos()
+                )
+                pygame.display.update()
+
 
 
 if __name__ == "__main__":
